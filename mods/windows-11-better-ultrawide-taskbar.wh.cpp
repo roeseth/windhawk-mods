@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         2.67
+// @version         2.73
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -65,7 +65,9 @@ the dock. An app requesting attention receives an additional inset refractive
 lens with the native alert color.
 
 Liquid glass includes the reference site's Regular, Frosted, and Dark presets.
-Choose Custom to use the individual optical parameters.
+Regular is the reference defaults with no backdrop blur; Frosted adds it, and
+Dark also dims the backdrop. Choose Custom to use the individual optical
+parameters.
 
 The **Taskbar height and icon size** mod is detected automatically. When using
 it, set that mod's taskbar height to:
@@ -75,8 +77,11 @@ layout.
 
 If native controls do not fit, the visual tree is unsupported, taskbar
 ownership changes, or more than 64 children are realized, that taskbar stays
-in its native XAML layout. The configured frame height remains active until
-the mod is disabled because Windows exposes it as a process-wide setting.
+in its native XAML layout. Layout and capacity fallbacks recover on a later
+layout pass; a taskbar whose translation, clip or tree ownership was taken over
+stays native until the mod is re-enabled. The configured frame height remains
+active until the mod is disabled because Windows exposes it as a process-wide
+setting.
 */
 // ==/WindhawkModReadme==
 
@@ -217,6 +222,10 @@ constexpr UINT kPrepareLiquidMessage = WM_APP + 45;
 constexpr UINT kRefreshItemStatesMessage = WM_APP + 46;
 constexpr UINT_PTR kLiquidTimerId = 45;
 constexpr DWORD kLiquidShrinkDelay = 700;
+// A transient measurement fails a handful of consecutive layout passes at most;
+// an unsupported build fails every one. Tune down if a broken tree costs too many
+// tree walks, up if a slow startup transition needs longer to settle.
+constexpr unsigned kRefreshRetryLimit = 10;
 #define UW_ATTENTION_LENS_CAP 8
 #define UW_STRINGIZE_IMPL(value) #value
 #define UW_STRINGIZE(value) UW_STRINGIZE_IMPL(value)
@@ -233,6 +242,7 @@ bool g_explorer{};
 bool g_preparingLiquid{};  // Owner thread only.
 bool g_liquidPreparePending{};  // Owner thread only.
 bool g_itemStateRefreshPending{};  // Owner thread only.
+bool g_liquidTimerArmed{};  // Owner thread only.
 UINT g_discoverMessage{};
 enum class DockTheme { Native, Glass, Frosted, Liquid };
 DockTheme g_theme{};
@@ -240,6 +250,12 @@ double g_dockCornerRadius{12};
 double g_buttonCornerRadius{12};
 double g_buttonVerticalPadding{4};
 double g_dockEdgeDistance{4};
+
+// Holds off the teardown in Wh_ModBeforeUninit while a hook or callback runs.
+struct ActiveScope {
+    ActiveScope() { ++g_active; }
+    ~ActiveScope() { --g_active; }
+};
 
 struct DockInsets {
     double top{};
@@ -321,6 +337,14 @@ DockInsets GetButtonInsets(DockInsets insets, double height) {
     return {insets.top + padding, insets.bottom + padding};
 }
 
+// Orientation only swaps the two insets, so their sum is identical before and
+// after the native taskbar is resolved. Lets Refresh check the height it was
+// handed without reaching for the window.
+double DockInsetSum(double height) {
+    auto insets = PlanDockInsets(false, height, g_dockEdgeDistance);
+    return insets.top + insets.bottom;
+}
+
 double EffectiveDockRadius(double width, double height) {
     return std::min(g_dockCornerRadius,
                     std::max(0.0, std::min(width, height) / 2));
@@ -343,11 +367,12 @@ LiquidSettings ApplyLiquidPreset(std::wstring_view preset,
                                  LiquidSettings custom) {
     if (preset != L"regular" && preset != L"frosted" && preset != L"dark")
         return custom;
+    // This struct's initialisers are ybouane/liquidglass DEFAULTS verbatim, so
+    // Regular is those untouched. Frosted and Dark are the reference site's only
+    // optical overrides: {blurAmount: 0.25} and {brightness: -0.3, blurAmount: 0.25}.
     LiquidSettings result;
-    result.blur = 0.25f;
-    if (preset == L"dark") {
-        result.brightness = -0.3f;
-    }
+    if (preset != L"regular") result.blur = 0.25f;
+    if (preset == L"dark") result.brightness = -0.3f;
     return result;
 }
 
@@ -384,6 +409,7 @@ double WINAPI TaskbarConfiguration_GetFrameSize_Hook(int taskbarSize) {
     return height;
 }
 
+// ---- taskbar.dll symbol lookup and XAML root discovery ------------------
 // Same taskbar.dll root lookup used by hide-start-button and
 // taskbar-centered-start-split-icons. Resolve functions without hooking them.
 void* g_taskBandVtable{};
@@ -460,6 +486,7 @@ XamlRoot ExistingRoot(HWND taskbar) {
     return RootFromHost(host);
 }
 
+// ---- Cross-process flyout positioning -----------------------------------
 // Numeric HWND properties only: no pointers shared between Shell processes.
 constexpr wchar_t kTrayShift[] = L"Windhawk.UWPOS05.TrayShift";
 constexpr wchar_t kTrayDispatcher[] = L"Windhawk.UWPOS08.Dispatcher";
@@ -609,8 +636,7 @@ void RestorePanels(HWND taskbar = nullptr, bool ownProcessOnly = false) {
 }
 
 BOOL WINAPI PanelSetWindowPos(HWND window, HWND after, int x, int y, int cx, int cy, UINT flags) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     auto original = [&] { return SetWindowPos_Original(window, after, x, y, cx, cy, flags); };
     if (g_stopping || g_panelBusy || (flags & (SWP_HIDEWINDOW | SWP_ASYNCWINDOWPOS)) ||
         !IsPanel(window))
@@ -698,8 +724,7 @@ BOOL WINAPI PanelSetWindowPos(HWND window, HWND after, int x, int y, int cx, int
 }
 
 HRESULT WINAPI PanelDwmAttribute(HWND window, DWORD attribute, LPCVOID value, DWORD size) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     if (!g_stopping && attribute == DWMWA_CLOAK && value && size == sizeof(BOOL) &&
         !*static_cast<const BOOL*>(value) && IsPanel(window)) {
         // Existing taskbar-vertical precedent: position BEFORE native uncloaking.
@@ -734,8 +759,7 @@ void CALLBACK PanelLocationEvent(HWINEVENTHOOK, DWORD event, HWND window,
 }
 
 BOOL WINAPI PanelDestroyWindow(HWND window) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     // Property records belong to this HWND lifetime; never carry them to reuse.
     RemoveProp(window, kPanelPosition);
     RemoveProp(window, kPanelTaskbar);
@@ -745,7 +769,30 @@ BOOL WINAPI PanelDestroyWindow(HWND window) {
     return DestroyWindow_Original(window);
 }
 
+// ---- Dock geometry and the native-animation follower --------------------
 struct Placement { double buttonsX; double trayX; };
+
+// One measurement pass over the native layout, taken in Refresh and handed to
+// the dock, follower and liquid stages. Keeping it together stops them
+// disagreeing about geometry or re-reading it from the window mid-pass, and
+// names what used to be eleven positional doubles.
+struct Measurements {
+    double host{};
+    double origin{};
+    double startLeft{};
+    double trayLeft{};
+    double trayWidth{};
+    double buttonsWidth{};
+    double shift{};
+    double backgroundOrigin{};
+    double dockHeight{};
+    DockInsets insets{};
+
+    double dockOrigin() const { return origin - backgroundOrigin; }
+    double visibleDockHeight() const {
+        return dockHeight - insets.top - insets.bottom;
+    }
+};
 
 bool Plan(double host, double buttons, double tray, double nativeCenter,
           double nativeTrayLeft, double nativeStartDelta, Placement& result) {
@@ -759,8 +806,9 @@ bool Plan(double host, double buttons, double tray, double nativeCenter,
         return false;
     }
     double left = (host - buttons - kGap - tray) / 2;
-    // Windows can shift the native button strip left near the tray even while
-    // its repeater remains screen-centered. Use its measured slot.
+    // buttonsX is the pure specification of the button shift; production routes
+    // it through BoundaryThreshold's animated correction instead, but the check
+    // harness asserts the 12-DIP gap and centering from the pair. Keep both.
     result = {left + buttons / 2 - nativeCenter - nativeStartDelta,
               left + buttons + kGap - nativeTrayLeft};
     return true;
@@ -801,6 +849,7 @@ struct Root {
         double originalOpacity{};
         double appliedOpacity{};
         bool opacityOwned{};
+        bool opacityWasLocal{};
         Visual visual{nullptr};
         CompositionGeometricClip clip{nullptr};
         CompositionRoundedRectangleGeometry clipGeometry{nullptr};
@@ -813,6 +862,7 @@ struct Root {
     OwnedTranslation trayTranslation;
     OwnedDock dock;
     bool blocked{};
+    unsigned refreshFailures{};  // Consecutive retryable failures.
     bool fallbackReported{};
     HWND taskbar{};
     HANDLE publishedShift{};
@@ -832,12 +882,12 @@ struct Root {
     uintptr_t anchorIdentity{};
     float anchorPrefix{};
     CompositionPropertySet metrics{nullptr};
-    CompositionPropertySet edges{nullptr};
     double nativeRightOverhang{NAN};
     double hostWidth{};
 };
 std::vector<Root> g_roots;  // Confined to the one observed taskbar UI thread.
 
+// ---- Liquid glass: windowed capture and GPU refraction ------------------
 struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
     struct LensConstants {
         float imageSize[2]{};
@@ -1104,6 +1154,7 @@ float4 ps(VertexOutput input) : SV_Target {
     UINT height{};
     UINT blurWidth{};
     UINT blurHeight{};
+    bool pendingPresent{};
     LensConstants lens{};
     HRESULT failure{S_OK};
     std::chrono::steady_clock::time_point lastPresent{};
@@ -1315,16 +1366,49 @@ float4 ps(VertexOutput input) : SV_Target {
         return true;
     }
 
+    // imageSize is filled in by RenderLocked, so the caller's copy always
+    // differs from the stored one; compare everything else.
+    static bool SameLensInput(LensConstants a, LensConstants b) {
+        a.imageSize[0] = b.imageSize[0] = 0;
+        a.imageSize[1] = b.imageSize[1] = 0;
+        return memcmp(&a, &b, sizeof(a)) == 0;
+    }
+
     bool UpdateGeometry(RECT const& taskbarBounds, UINT pixelWidth,
                         UINT pixelHeight, LensConstants const& newLens) {
         std::lock_guard lock(mutex);
         if (!running || FAILED(failure) ||
             !ResizeLocked(pixelWidth, pixelHeight))
             return false;
+        bool changed = !geometryReady ||
+                       !EqualRect(&taskbarRect, &taskbarBounds) ||
+                       !SameLensInput(lens, newLens);
         taskbarRect = taskbarBounds;
         lens = newLens;
         geometryReady = true;
+        if (changed || pendingPresent) PresentLocked();
         return true;
+    }
+
+    // Capture frames are change-driven, so a geometry-only change (dock resize,
+    // a new attention lens) reaches the swap chain only if we present it. One
+    // present per refresh interval: 14ms would let this outrun a 60Hz compositor
+    // and block the taskbar UI thread on buffer release. A throttled present is
+    // owed, never dropped - the next UpdateGeometry or timer tick drains it.
+    void PresentLocked() {
+        auto now = std::chrono::steady_clock::now();
+        if (now - lastPresent < std::chrono::milliseconds(17)) {
+            pendingPresent = true;
+            return;
+        }
+        RenderLocked();
+        lastPresent = now;
+    }
+
+    void FlushPendingPresent() {
+        std::lock_guard lock(mutex);
+        if (running && !FAILED(failure) && geometryReady && pendingPresent)
+            PresentLocked();
     }
 
     float CurrentHalfWidth() {
@@ -1345,8 +1429,9 @@ float4 ps(VertexOutput input) : SV_Target {
         }
         std::vector<std::pair<HWND, RECT>> result;
         bool belowTaskbar = false;
-        for (HWND window = GetTopWindow(nullptr); window;
-             window = GetWindow(window, GW_HWNDNEXT)) {
+        HWND window = GetTopWindow(nullptr);
+        for (int scanned = 0; window && scanned < 4096;
+             window = GetWindow(window, GW_HWNDNEXT), ++scanned) {
             if (window == taskbar) {
                 belowTaskbar = true;
                 continue;
@@ -1401,8 +1486,7 @@ float4 ps(VertexOutput input) : SV_Target {
             source->frameToken = source->pool.FrameArrived(
                 [weak, window](capture::Direct3D11CaptureFramePool const& sender,
                                winrt::Windows::Foundation::IInspectable const&) {
-                    ++g_active;
-                    struct Finish { ~Finish() { --g_active; } } finish;
+                    ActiveScope active;
                     if (g_stopping) return;
                     if (auto renderer = weak.lock())
                         renderer->OnFrame(window, sender);
@@ -1515,6 +1599,8 @@ float4 ps(VertexOutput input) : SV_Target {
             if (now - lastPresent >= std::chrono::milliseconds(14)) {
                 RenderLocked();
                 lastPresent = now;
+            } else {
+                pendingPresent = true;
             }
         } catch (...) {
             HRESULT error = winrt::to_hresult().value;
@@ -1532,6 +1618,7 @@ float4 ps(VertexOutput input) : SV_Target {
     void RenderLocked() {
         if (!running || !composite || !swapChain || width == 0 || height == 0)
             return;
+        pendingPresent = false;
         float clear[]{0, 0, 0, 0};
         context->ClearRenderTargetView(compositeTarget.get(), clear);
         int taskbarWidth = taskbarRect.right - taskbarRect.left;
@@ -1714,6 +1801,7 @@ ProjectedAnimation_t StartAnimation_Original;
 ProjectedAnimation_t HideCompleted_Original;
 UpdateVisualStates_t UpdateVisualStates_Original;
 
+// ---- Native animation hooks ---------------------------------------------
 uintptr_t CanonicalIdentity(FrameworkElement const& element) {
     winrt::com_ptr<::IUnknown> identity;
     winrt::check_hresult(static_cast<::IUnknown*>(winrt::get_abi(element))->QueryInterface(
@@ -1722,8 +1810,7 @@ uintptr_t CanonicalIdentity(FrameworkElement const& element) {
 }
 
 int WINAPI HideAnimation_Hook(void* self, void* element, unsigned context) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     MotionEvent(element, Root::Source::Life::Hiding);
     int result = HideAnimation_Original(self, element, context);
     if (FAILED(result)) MotionEvent(element, Root::Source::Life::Active, true);
@@ -1731,8 +1818,7 @@ int WINAPI HideAnimation_Hook(void* self, void* element, unsigned context) {
 }
 
 void WINAPI StartAnimation_Hook(void* projectedElement, const void* animation) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     void* abi{};
     if (!g_stopping && GetCurrentThreadId() == g_ownerThread && ReadLocal(projectedElement, abi))
     {
@@ -1742,8 +1828,7 @@ void WINAPI StartAnimation_Hook(void* projectedElement, const void* animation) {
 }
 
 void WINAPI HideCompleted_Hook(void* projectedAnimator, const void* projectedElement) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     void* abi{};
     if (!g_stopping && GetCurrentThreadId() == g_ownerThread && ReadLocal(projectedElement, abi))
     {
@@ -1765,10 +1850,10 @@ void WINAPI HideCompleted_Hook(void* projectedAnimator, const void* projectedEle
 }
 
 void WINAPI UpdateVisualStates_Hook(void* self) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     UpdateVisualStates_Original(self);
-    if (g_stopping || g_itemStateRefreshPending || !g_dispatch)
+    if (g_stopping || GetCurrentThreadId() != g_ownerThread ||
+        g_itemStateRefreshPending || !g_dispatch)
         return;
     if (PostMessage(g_dispatch, kRefreshItemStatesMessage, 0, 0))
         g_itemStateRefreshPending = true;
@@ -1925,18 +2010,32 @@ void RestoreStatePlate(Root::StatePlate& state) {
             else
                 Wh_Log(L"[UWITEM] state plate clip ownership lost");
         }
-        if (opacityMatch)
-            state.element.Opacity(state.originalOpacity);
+        if (opacityMatch) {
+            if (state.opacityWasLocal)
+                state.element.Opacity(state.originalOpacity);
+            else
+                state.element.ClearValue(UIElement::OpacityProperty());
+        }
     } catch (...) {
         Wh_Log(L"[UWITEM] state plate restore failed hr=%08X",
                winrt::to_hresult().value);
     }
     state.opacityOwned = false;
+    state.opacityWasLocal = false;
     state.visual = nullptr;
     state.clip = nullptr;
     state.clipGeometry = nullptr;
     state.stretch = nullptr;
     state.element = nullptr;
+}
+
+// Give up on one plate without losing track of it: RestoreStatePlate clears
+// element, but the blocked entry must keep identifying its plate.
+void BlockStatePlate(Root::StatePlate& state) {
+    auto element = state.element;
+    RestoreStatePlate(state);
+    state.element = element;
+    state.blocked = true;
 }
 
 void PrepareStatePlate(Root& root, Root::StatePlate& state,
@@ -1949,6 +2048,11 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state,
         if (!parent) return;
         if (!state.opacityOwned) {
             state.originalOpacity = plate.Opacity();
+            // A template or visual-state value must be handed back by clearing
+            // ours, not by pinning the number we happened to read.
+            state.opacityWasLocal =
+                plate.ReadLocalValue(UIElement::OpacityProperty()) !=
+                DependencyProperty::UnsetValue();
             state.appliedOpacity =
                 g_theme == DockTheme::Native
                     ? state.originalOpacity
@@ -1963,10 +2067,7 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state,
             if (state.visual && !currentClip) {
                 state.visual.Clip(state.clip);
             } else if (currentClip != state.clip) {
-                auto element = state.element;
-                RestoreStatePlate(state);
-                state.element = element;
-                state.blocked = true;
+                BlockStatePlate(state);
                 return;
             }
         }
@@ -1975,10 +2076,7 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state,
             if (!currentTransform) {
                 plate.RenderTransform(state.stretch);
             } else if (currentTransform != state.stretch) {
-                auto element = state.element;
-                RestoreStatePlate(state);
-                state.element = element;
-                state.blocked = true;
+                BlockStatePlate(state);
                 return;
             }
         }
@@ -2038,10 +2136,7 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state,
         state.clipGeometry.CornerRadius(
             {radius, static_cast<float>(radius / scaleY)});
     } catch (...) {
-        auto element = state.element;
-        RestoreStatePlate(state);
-        state.element = element;
-        state.blocked = true;
+        BlockStatePlate(state);
         Wh_Log(L"[UWITEM] state plate unavailable hr=%08X",
                winrt::to_hresult().value);
     }
@@ -2079,6 +2174,10 @@ void RestoreStatePlates(Root& root) {
 }
 
 void RefreshAttentionStates(Root& root) {
+    // AddAttentionLenses is the only reader, and PrepareLiquid returns before it
+    // on every other theme. HasAttentionState walks four levels of visual tree and
+    // every visual state group per source, on every coalesced state change.
+    if (g_theme != DockTheme::Liquid) return;
     for (auto& source : root.sources) {
         if (auto element = source.element.get())
             source.requestingAttention = HasAttentionState(element);
@@ -2133,24 +2232,6 @@ Root::Source::Life NextLife(Root::Source::Life current, Root::Source::Life event
     if (event == Root::Source::Life::Active && current == Root::Source::Life::Hiding && !cancelled)
         return current;
     return event;
-}
-
-std::wstring MaxExpression(size_t count, bool groups) {
-    std::vector<std::wstring> terms{groups ? L"anchor.Offset.X - geometry.prefix + geometry.floor" : L"0"};
-    for (size_t i = 0; i < count; ++i) {
-        auto name = L"b" + std::to_wstring(i);
-        terms.push_back(groups ? L"edges.e" + std::to_wstring(i)
-                               : name + L".Offset.X + " + name + L".Size.X");
-    }
-    // Balanced Max avoids a long nested expression on a wide populated taskbar.
-    while (terms.size() > 1) {
-        std::vector<std::wstring> next;
-        for (size_t i = 0; i < terms.size(); i += 2)
-            next.push_back(i + 1 == terms.size() ? terms[i]
-                : L"Max(" + terms[i] + L", " + terms[i + 1] + L")");
-        terms = std::move(next);
-    }
-    return terms[0];
 }
 
 void RestoreGlass(OwnedDock& dock) {
@@ -2321,10 +2402,19 @@ DWORD LiquidRetryDelay(unsigned failures) {
     return 1000u << std::min(failures, 5u);
 }
 
+// SetTimer on a live id restarts the elapsed time, so re-arming from every layout
+// pass starved the poll that drives UpdateSources, the failure check and the
+// deferred present. Arm once and leave it running.
+void ArmLiquidTimer() {
+    if (g_liquidTimerArmed || !g_dispatch) return;
+    if (SetTimer(g_dispatch, kLiquidTimerId, 250, nullptr))
+        g_liquidTimerArmed = true;
+}
+
 void ScheduleLiquidRetry(OwnedDock& dock, HRESULT error) {
     DWORD delay = LiquidRetryDelay(dock.liquidFailures++);
     dock.liquidRetryAt = GetTickCount64() + delay;
-    if (g_dispatch) SetTimer(g_dispatch, kLiquidTimerId, 250, nullptr);
+    ArmLiquidTimer();
     Wh_Log(L"[UWLIQUID] transparent fallback hr=%08X; retry in %lu ms",
            error, delay);
 }
@@ -2365,18 +2455,25 @@ void AddAttentionLenses(Root& root, LiquidRenderer::LensConstants& lens,
         lens.attentionTints[index][1] = tint.G / 255.0f;
         lens.attentionTints[index][2] = tint.B / 255.0f;
         lens.attentionTints[index][3] = 0;
+        // The visible plate is its own rounded rect intersected with our clip, and
+        // a clip can only take area away, so the larger radius wins per corner. The
+        // lens tracked the native radius alone and so under-rounded whenever
+        // buttonCornerRadius exceeded it, which is the default.
+        double clipRadius =
+            std::min({g_buttonCornerRadius, width / 2, height / 2});
         auto corners = plate->CornerRadius();
-        lens.attentionRadii[index][0] = static_cast<float>(corners.TopLeft * scale);
-        lens.attentionRadii[index][1] = static_cast<float>(corners.TopRight * scale);
-        lens.attentionRadii[index][2] = static_cast<float>(corners.BottomRight * scale);
-        lens.attentionRadii[index][3] = static_cast<float>(corners.BottomLeft * scale);
+        for (auto [slot, corner] : {std::pair{0, corners.TopLeft},
+                                    std::pair{1, corners.TopRight},
+                                    std::pair{2, corners.BottomRight},
+                                    std::pair{3, corners.BottomLeft}})
+            lens.attentionRadii[index][slot] = static_cast<float>(
+                std::max(corner, clipRadius) * scale);
     }
     lens.attentionRefraction = lens.optics.refraction * 0.78f;
     lens.attentionTintOpacity = 0.22f;
 }
 
-void PrepareLiquid(Root& root, double host, double buttons,
-                   double trayWidth, double backgroundOrigin) {
+void PrepareLiquid(Root& root, Measurements const& m) {
     auto& dock = root.dock;
     if (g_theme != DockTheme::Liquid) {
         StopLiquid(dock);
@@ -2420,12 +2517,12 @@ void PrepareLiquid(Root& root, double host, double buttons,
                 dock.background, dock.attachedVisual);
             created = true;
         }
-        double dockLeft = (host - buttons - kGap - trayWidth) / 2 -
-                          kDockPadding - backgroundOrigin;
-        double dockWidth = buttons + kGap + trayWidth + 2 * kDockPadding;
-        auto insets = GetDockInsets(root.taskbar, dock.background.ActualHeight());
-        double dockHeight = dock.background.ActualHeight() -
-                            insets.top - insets.bottom;
+        double dockLeft = (m.host - m.buttonsWidth - kGap - m.trayWidth) / 2 -
+                          kDockPadding - m.backgroundOrigin;
+        double dockWidth =
+            m.buttonsWidth + kGap + m.trayWidth + 2 * kDockPadding;
+        auto insets = m.insets;
+        double dockHeight = m.visibleDockHeight();
         LiquidRenderer::LensConstants lens{};
         lens.center[0] = static_cast<float>(
             (dockLeft + dockWidth / 2) * scale);
@@ -2449,7 +2546,7 @@ void PrepareLiquid(Root& root, double host, double buttons,
         if (created) dock.liquid->UpdateSources();
         dock.liquidRetryAt = 0;
         dock.liquidFailures = 0;
-        if (g_dispatch) SetTimer(g_dispatch, kLiquidTimerId, 250, nullptr);
+        ArmLiquidTimer();
     } catch (...) {
         HRESULT error = winrt::to_hresult().value;
         StopLiquid(dock);
@@ -2478,14 +2575,14 @@ void Restore(OwnedDock& dock) {
     dock.originalClip = nullptr;
 }
 
-bool PrepareDock(OwnedDock& dock, FrameworkElement background, HWND taskbar) {
+bool PrepareDock(OwnedDock& dock, FrameworkElement background,
+                 DockInsets insets) {
     if (dock.clip) {
         return dock.background == background && dock.visual.Clip() == dock.clip;
     }
     auto visual = Hosting::ElementCompositionPreview::GetElementVisual(background);
     auto compositor = visual.Compositor();
     auto geometry = compositor.CreateRoundedRectangleGeometry();
-    auto insets = GetDockInsets(taskbar, background.ActualHeight());
     double height = background.ActualHeight() - insets.top - insets.bottom;
     float radius = static_cast<float>(
         EffectiveDockRadius(background.ActualWidth(), height));
@@ -2517,9 +2614,6 @@ bool WholeGenerationReplaced(std::vector<uintptr_t> const& before,
            });
 }
 
-constexpr unsigned kEdgesPerGroup = 16; // Windows rejects a single 64-source expression as too long.
-unsigned EdgeGroups(size_t count) { return static_cast<unsigned>((count + kEdgesPerGroup - 1) / kEdgesPerGroup); }
-
 double BoundaryThreshold(double& overhang, double start, double buttons,
                          double width, double localTrayLeft) {
     // Native left = min((width-buttons)/2, rightLimit-buttons). The two
@@ -2540,26 +2634,6 @@ std::wstring EdgeExpression(bool buttons = false) {
            L", geometry.minX, geometry.maxX), geometry.vertical, 0)";
 }
 
-CompositionPropertySet BindEdges(Compositor const& compositor, std::vector<Visual> const& sources) {
-    if (sources.size() > 64) throw winrt::hresult_error(E_BOUNDS);
-    auto edges = compositor.CreatePropertySet();
-    for (unsigned group = 0; group < EdgeGroups(sources.size()); ++group) {
-        size_t start = group * kEdgesPerGroup;
-        size_t count = std::min(size_t{kEdgesPerGroup}, sources.size() - start);
-        auto expression = compositor.CreateExpressionAnimation(MaxExpression(count, false));
-        for (size_t i = 0; i < count; ++i)
-            expression.SetReferenceParameter(L"b" + std::to_wstring(i), sources[start + i]);
-        auto name = L"e" + std::to_wstring(group);
-        edges.InsertScalar(name, 0);
-        edges.StartAnimation(name, expression);
-    }
-    return edges;
-}
-
-void StopEdges(CompositionPropertySet const& edges, unsigned groups) {
-    if (edges) for (unsigned i = 0; i < groups; ++i) edges.StopAnimation(L"e" + std::to_wstring(i));
-}
-
 void StopFollower(Root& root) {
     if (root.follower) {
         root.trayTranslation.element.StopAnimation(root.follower);
@@ -2572,8 +2646,6 @@ void StopFollower(Root& root) {
     root.anchorIdentity = 0;
     root.anchorPrefix = 0;
     root.nativeRightOverhang = NAN;
-    StopEdges(root.edges, EdgeGroups(root.expressionSources.size()));
-    root.edges = nullptr;
     root.metrics = nullptr;
     root.expressionSources.clear();
     RestoreStatePlates(root);
@@ -2581,12 +2653,7 @@ void StopFollower(Root& root) {
 }
 
 void UpdateFollower(Root& root, FrameworkElement const& repeater,
-                     FrameworkElement const& tray, double origin,
-                     double startLeft, double trayLeft, double trayWidth,
-                     double shift, double buttonsWidth, double dockOrigin,
-                     double dockHeight) {
-    auto insets = GetDockInsets(root.taskbar, dockHeight);
-    double visibleDockHeight = dockHeight - insets.top - insets.bottom;
+                    Measurements const& m) {
     int count = Media::VisualTreeHelper::GetChildrenCount(repeater);
     // ponytail: bound the experiment to 64 realized children; larger trees fall
     // back to native geometry instead of producing an unbounded expression.
@@ -2596,7 +2663,6 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
     });
     std::vector<uintptr_t> seen, selected;
     bool acquired = false;
-    float floor = 0;
     uintptr_t anchorIdentity{};
     float anchorX{};
     for (int i = 0; i < count; ++i) {
@@ -2605,12 +2671,13 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
         auto slot = Controls::Primitives::LayoutInformation::GetLayoutSlot(child);
         bool eligible = child.Visibility() == Visibility::Visible &&
                         EligibleSlot(slot.X, slot.Width, repeater.ActualWidth());
-        if (winrt::get_class_name(child) != L"Taskbar.TaskListButton") {
-            if (eligible) floor = std::max(floor, slot.X + slot.Width);
-            continue;
-        }
+        if (winrt::get_class_name(child) != L"Taskbar.TaskListButton") continue;
         auto identity = CanonicalIdentity(child);
         seen.push_back(identity);
+        // Identity alone is unambiguous here: the erase_if above dropped every
+        // source whose element is gone, so a surviving entry's canonical IUnknown
+        // cannot have been recycled by a different live button. MotionEvent also
+        // compares the element because it has no such prune in front of it.
         auto source = std::find_if(root.sources.begin(), root.sources.end(),
             [&](auto const& value) { return value.identity == identity; });
         if (source == root.sources.end()) {
@@ -2622,7 +2689,8 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
             root.sources.push_back({identity, winrt::make_weak(child), visual, Root::Source::Life::Active});
             acquired = true;
             source = root.sources.end() - 1;
-            source->requestingAttention = HasAttentionState(child);
+            source->requestingAttention =
+                g_theme == DockTheme::Liquid && HasAttentionState(child);
         }
         if (IncludeSource(eligible, source->life)) selected.push_back(identity);
         if (eligible && source->life == Root::Source::Life::Active &&
@@ -2639,8 +2707,7 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
             return false;
         return true;
     });
-    PrepareStatePlates(root, repeater, tray, insets);
-    float prefix = anchorX - static_cast<float>(startLeft);
+    float prefix = anchorX - static_cast<float>(m.startLeft);
     bool replaced = root.anchorIdentity && WholeGenerationReplaced(
         root.expressionSources, selected, root.anchorPrefix, prefix);
     // A partial identity change is an app reorder/removal. A complete same-size
@@ -2653,36 +2720,39 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
                          winrt::get_abi(root.frame), selected.size());
     auto anchor = std::find_if(root.sources.begin(), root.sources.end(),
         [&](auto const& source) { return source.identity == anchorIdentity; });
-    if (!root.metrics) {
-        if (root.sources.empty()) throw winrt::hresult_error(E_PENDING);
-        root.metrics = root.sources.front().visual.Compositor().CreatePropertySet();
-    }
+    // Guards every anchor->visual dereference below, not just this first use.
+    if (anchor == root.sources.end()) throw winrt::hresult_error(E_PENDING);
+    if (!root.metrics)
+        root.metrics = anchor->visual.Compositor().CreatePropertySet();
     bool knownBoundary = std::isfinite(root.nativeRightOverhang);
-    double threshold = BoundaryThreshold(root.nativeRightOverhang, startLeft, buttonsWidth,
-                                         repeater.ActualWidth(), trayLeft - origin);
+    double threshold = BoundaryThreshold(
+        root.nativeRightOverhang, m.startLeft, m.buttonsWidth,
+        repeater.ActualWidth(), m.trayLeft - m.origin);
     if (!knownBoundary && std::isfinite(root.nativeRightOverhang))
         Wh_Log(L"[UWFOLLOW] boundary root=%p threshold=%.3f overhang=%.3f tick=%llu",
                winrt::get_abi(root.frame), threshold, root.nativeRightOverhang, GetTickCount64());
     root.metrics.InsertScalar(L"threshold", static_cast<float>(threshold));
-    root.metrics.InsertScalar(L"shift", static_cast<float>(shift));
-    root.metrics.InsertScalar(L"trayBase", static_cast<float>(origin + shift + kGap - trayLeft));
+    root.metrics.InsertScalar(L"shift", static_cast<float>(m.shift));
     root.metrics.InsertScalar(L"prefix", prefix);
-    root.metrics.InsertScalar(L"floor", std::max(0.0f, floor - static_cast<float>(startLeft)));
-    root.metrics.InsertScalar(L"minX", static_cast<float>(-trayLeft));
-    root.metrics.InsertScalar(L"maxX", static_cast<float>(root.hostWidth - trayWidth - trayLeft));
+    root.metrics.InsertScalar(L"minX", static_cast<float>(-m.trayLeft));
+    root.metrics.InsertScalar(L"maxX", static_cast<float>(m.host - m.trayWidth - m.trayLeft));
     root.metrics.InsertScalar(
         L"trayDockBase",
-        static_cast<float>(origin - dockOrigin - kDockPadding - trayWidth -
-                           trayLeft));
-    root.metrics.InsertScalar(L"dockOrigin", static_cast<float>(dockOrigin));
-    root.metrics.InsertScalar(L"center", static_cast<float>(root.hostWidth / 2 - (origin - dockOrigin)));
-    root.metrics.InsertScalar(L"padding", static_cast<float>(kDockPadding));
-    root.metrics.InsertScalar(L"margin", static_cast<float>(insets.top));
-    root.metrics.InsertScalar(L"height", static_cast<float>(visibleDockHeight));
+        static_cast<float>(m.origin - m.dockOrigin() - kDockPadding -
+                           m.trayWidth - m.trayLeft));
+    root.metrics.InsertScalar(L"dockOrigin", static_cast<float>(m.dockOrigin()));
     root.metrics.InsertScalar(
-        L"vertical", static_cast<float>((insets.top - insets.bottom) / 2));
+        L"center",
+        static_cast<float>(m.host / 2 - (m.origin - m.dockOrigin())));
+    root.metrics.InsertScalar(L"padding", static_cast<float>(kDockPadding));
+    root.metrics.InsertScalar(L"margin", static_cast<float>(m.insets.top));
+    root.metrics.InsertScalar(L"height",
+                              static_cast<float>(m.visibleDockHeight()));
+    root.metrics.InsertScalar(
+        L"vertical",
+        static_cast<float>((m.insets.top - m.insets.bottom) / 2));
     float radius = static_cast<float>(
-        EffectiveDockRadius(root.hostWidth, visibleDockHeight));
+        EffectiveDockRadius(m.host, m.visibleDockHeight()));
     root.dock.geometry.CornerRadius({radius, radius});
     if (root.follower && !acquired && selected == root.expressionSources) return;
     auto animation =
@@ -2708,19 +2778,8 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
         expression.SetReferenceParameter(L"geometry", root.metrics);
         expression.SetReferenceParameter(L"anchor", anchor->visual);
     }
-    std::vector<Visual> visuals;
-    for (size_t i = 0; i < selected.size(); ++i) {
-        auto source = std::find_if(root.sources.begin(), root.sources.end(),
-            [&](auto const& value) { return value.identity == selected[i]; });
-        visuals.push_back(source->visual);
-    }
-    auto edges = BindEdges(root.metrics.Compositor(), visuals);
-    animation.SetReferenceParameter(L"edges", edges);
     animation.SetReferenceParameter(L"dock", root.dock.geometry);
-    buttonsAnimation.SetReferenceParameter(L"edges", edges);
     // Keep cleanup armed before starting; a failed start is restored by Refresh's caller.
-    StopEdges(root.edges, EdgeGroups(root.expressionSources.size()));
-    root.edges = edges;
     root.expressionSources = std::move(selected);
     root.follower = animation;
     root.buttonsFollower = buttonsAnimation;
@@ -2747,6 +2806,7 @@ void RestoreRoot(Root& root) {
     catch (...) { Wh_Log(L"[UWDOCK] restoration-error"); }
 }
 
+// ---- The layout pass ----------------------------------------------------
 void Refresh(Root& root) {
     if (g_dockingDisabled || root.blocked) {
         RestoreRoot(root);
@@ -2792,11 +2852,10 @@ void Refresh(Root& root) {
     double expectedStart = (repeaterWidth - buttons) / 2;
     double trayLeft = tray.ActualOffset().x;
     Placement target{};
-    auto dockInsets = GetDockInsets(root.taskbar, background.ActualHeight());
     // Keep the full centered repeater budget. Account for the native strip's
     // layout offset without reading per-button animation transforms.
     bool supported = !overflowing && background.ActualWidth() > 0 &&
-        background.ActualHeight() > dockInsets.top + dockInsets.bottom &&
+        background.ActualHeight() > DockInsetSum(background.ActualHeight()) &&
         std::abs(frame.ActualWidth() - host) <= 1 &&
         Plan(host, buttons, trayWidth, nativeCenter, trayLeft, startTarget - expectedStart, target);
     if (!supported) {
@@ -2807,14 +2866,17 @@ void Refresh(Root& root) {
         RestoreRoot(root);
         return;
     }
-    root.fallbackReported = false;
     if (!root.follower && (!Prepare(repeater, root.buttonsTranslation) ||
                                    !Prepare(tray, root.trayTranslation))) {
-        root.blocked = true;
-        Wh_Log(L"[UWPOS] translation unavailable; root left native");
+        // A non-zero Translation may be a native animation in flight, so retry
+        // rather than latch; an owner that releases the channel is picked up.
+        if (!root.fallbackReported)
+            Wh_Log(L"[UWPOS] translation unavailable; native layout retained");
+        root.fallbackReported = true;
         RestoreRoot(root);
         return;
     }
+    root.fallbackReported = false;
     root.hostWidth = host;
     // The first publication resolves this XAML root to its native taskbar so
     // the dock can choose the monitor-facing edge before creating its clip.
@@ -2822,17 +2884,29 @@ void Refresh(Root& root) {
         RestoreRoot(root);
         return;
     }
-    if (!PrepareDock(root.dock, background, root.taskbar)) {
+    // PublishTray has resolved root.taskbar, so the orientation-dependent insets
+    // are settled here and every later stage reads this one copy.
+    Measurements m{
+        .host = host,
+        .origin = origin,
+        .startLeft = startTarget,
+        .trayLeft = trayLeft,
+        .trayWidth = trayWidth,
+        .buttonsWidth = buttons,
+        .shift = (host - trayWidth - kGap) / 2 - nativeCenter,
+        .backgroundOrigin =
+            background.TransformToVisual(parent).TransformPoint({0, 0}).X,
+        .dockHeight = background.ActualHeight(),
+        .insets = GetDockInsets(root.taskbar, background.ActualHeight()),
+    };
+    if (!PrepareDock(root.dock, background, m.insets)) {
         root.blocked = true;
         Wh_Log(L"[UWDOCK] clip ownership/tree change; root left native");
         RestoreRoot(root);
         return;
     }
-    double backgroundOrigin = background.TransformToVisual(parent).TransformPoint({0, 0}).X;
-    UpdateFollower(root, repeater, tray, origin, startTarget, trayLeft,
-                   trayWidth,
-                   (host - trayWidth - kGap) / 2 - nativeCenter, buttons,
-                   origin - backgroundOrigin, background.ActualHeight());
+    PrepareStatePlates(root, repeater, tray, m.insets);
+    UpdateFollower(root, repeater, m);
     PrepareGlass(root.dock);
     // Publication marks availability; popup hooks query current transformed
     // tray bounds on the owner thread instead of consuming this layout estimate.
@@ -2840,13 +2914,12 @@ void Refresh(Root& root) {
         RestoreRoot(root);
         return;
     }
-    PrepareLiquid(root, host, buttons, trayWidth, backgroundOrigin);
+    PrepareLiquid(root, m);
 }
 
 void OnLayout(winrt::weak_ref<FrameworkElement> const& weak) {
     if (g_stopping) return;
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     if (g_stopping || GetCurrentThreadId() != g_ownerThread || g_busy) return;
     FrameworkElement frame{nullptr};
     try { frame = weak.get(); }
@@ -2856,11 +2929,20 @@ void OnLayout(winrt::weak_ref<FrameworkElement> const& weak) {
     struct Unbusy { ~Unbusy() { g_busy = false; } } unbusy;
     for (auto& root : g_roots) {
         if (root.frame != frame) continue;
-        try { Refresh(root); }
-        catch (...) {
+        try {
+            Refresh(root);
+            root.refreshFailures = 0;
+        } catch (...) {
             auto error = winrt::to_hresult();
-            root.blocked = true;
-            Wh_Log(L"[UWPOS] refresh-error hr=%08X; root blocked", error.value);
+            // A native transition transform, an anchor that moved mid-flight and
+            // more than 64 realized children all clear on a later pass, so these
+            // retry. Ownership changes latch separately, above.
+            bool latch = ++root.refreshFailures >= kRefreshRetryLimit;
+            if (latch) root.blocked = true;
+            if (root.refreshFailures == 1 || latch)
+                Wh_Log(L"[UWPOS] refresh-error hr=%08X attempt=%u%s", error.value,
+                       root.refreshFailures,
+                       latch ? L"; root blocked, re-enable to retry" : L"; retrying");
             RestoreRoot(root);
         }
         break;
@@ -2898,8 +2980,7 @@ winrt::weak_ref<FrameworkElement> MotionEvent(
 
 LRESULT QueryCurrentTray(HWND taskbar) {
     if (g_stopping || g_busy || GetCurrentThreadId() != g_ownerThread) return 0;
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     for (auto& root : g_roots) {
         if (root.taskbar != taskbar || !root.follower || !GetProp(taskbar, kTrayShift)) continue;
         try {
@@ -2924,8 +3005,7 @@ LRESULT CALLBACK DispatchProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == kQueryTrayMessage) return QueryCurrentTray(reinterpret_cast<HWND>(wp));
     if (message == kPrepareLiquidMessage) {
         g_liquidPreparePending = false;
-        ++g_active;
-        struct Finish { ~Finish() { --g_active; } } finish;
+        ActiveScope active;
         if (g_stopping) return 0;
         g_preparingLiquid = true;
         struct Unprepare { ~Unprepare() { g_preparingLiquid = false; } } unprepare;
@@ -2954,6 +3034,7 @@ LRESULT CALLBACK DispatchProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                     ScheduleLiquidRetry(dock, failure);
                 } else {
                     dock.liquid->UpdateSources();
+                    dock.liquid->FlushPendingPresent();
                     if (dock.liquidShrinkReadyAt &&
                         now >= dock.liquidShrinkReadyAt)
                         retries.push_back(winrt::make_weak(root.frame));
@@ -2965,13 +3046,17 @@ LRESULT CALLBACK DispatchProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             }
         }
         for (auto const& frame : retries) OnLayout(frame);
-        if (!active) KillTimer(window, kLiquidTimerId);
+        if (!active) {
+            KillTimer(window, kLiquidTimerId);
+            g_liquidTimerArmed = false;
+        }
         return 0;
     }
     if (message == kRestoreMessage) {
         g_liquidPreparePending = false;
         g_itemStateRefreshPending = false;
         KillTimer(window, kLiquidTimerId);
+        g_liquidTimerArmed = false;
         if (g_panelLocationHook) {
             UnhookWinEvent(g_panelLocationHook);
             g_panelLocationHook = nullptr;
@@ -3024,8 +3109,7 @@ void WatchFrame(FrameworkElement frame) {
 }
 
 void DiscoverExisting(HWND taskbar) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     if (g_stopping) return;
     if (g_ownerThread && g_ownerThread != GetCurrentThreadId()) {
         Wh_Log(L"[UWPOS] startup unsupported UI thread taskbar=%p thread=%lu", taskbar, GetCurrentThreadId());
@@ -3081,8 +3165,7 @@ bool RequestDiscovery(HWND taskbar) {
 using Arrange_t = int(WINAPI*)(void*, Size, Size*);
 Arrange_t Arrange_Original;
 int WINAPI Arrange_Hook(void* self, Size size, Size* result) {
-    ++g_active;
-    struct Finish { ~Finish() { --g_active; } } finish;
+    ActiveScope active;
     int hr = Arrange_Original(self, size, result);
     if (g_stopping || FAILED(hr) || g_busy) return hr;
     try {
@@ -3119,6 +3202,7 @@ bool ResolveStartupSymbols() {
     return g_discoverMessage != 0;
 }
 
+// ---- Mod lifecycle ------------------------------------------------------
 BOOL Wh_ModInit() {
     g_dockCornerRadius = std::clamp(
         Wh_GetIntSetting(L"cornerRadius"), 0, 100);
@@ -3154,7 +3238,8 @@ BOOL Wh_ModInit() {
     if (!WindhawkUtils::SetFunctionHook(SetWindowPos, PanelSetWindowPos, &SetWindowPos_Original) ||
         !WindhawkUtils::SetFunctionHook(DestroyWindow, PanelDestroyWindow, &DestroyWindow_Original)) return FALSE;
     if (!g_explorer) {
-        Wh_Log(L"[UWPANEL] initialized v2.67 Shell positioning hooks");
+        Wh_Log(L"[UWPANEL] initialized v" WH_MOD_VERSION
+               L" Shell positioning hooks");
         return TRUE;
     }
     if (!WindhawkUtils::SetFunctionHook(DwmSetWindowAttribute, PanelDwmAttribute,
@@ -3199,7 +3284,8 @@ BOOL Wh_ModInit() {
         g_windowClass = 0;
         return FALSE;
     }
-    Wh_Log(L"[UWPOS] initialized v2.67; screenshot-safe liquid glass, native animation follower, gap=12 theme=%d heightMethod=automatic",
+    Wh_Log(L"[UWPOS] initialized v" WH_MOD_VERSION
+           L"; screenshot-safe liquid glass, native animation follower, gap=12 theme=%d heightMethod=automatic",
            static_cast<int>(g_theme));
     return TRUE;
 }
