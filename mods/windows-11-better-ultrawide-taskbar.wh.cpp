@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         2.73
+// @version         2.83
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -64,6 +64,16 @@ Task-button hover uses Windows' native animation as a translucent tint over
 the dock. An app requesting attention receives an additional inset refractive
 lens with the native alert color.
 
+**Task and tray buttons** can carry the raised gradient outline Windows draws on a
+highlight. The dock's translucency fades the native one out, so the mod redraws it
+at matching strength; turn the border off for a flat highlight.
+
+Under the Liquid glass theme each task button can also become its own piece of
+liquid glass, carved out of the dock rather than layered over it: the dock is not
+drawn beneath a button, and the button refracts the backdrop directly with the same
+edge displacement, chromatic split, specular and fresnel as the dock itself. It is
+the same shader pass, not a second capture. Tray items share the dock lens.
+
 Liquid glass includes the reference site's Regular, Frosted, and Dark presets.
 Regular is the reference defaults with no backdrop blur; Frosted adds it, and
 Dark also dims the backdrop. Choose Custom to use the individual optical
@@ -104,6 +114,15 @@ setting.
 - buttonVerticalPadding: 4
   $name: Button vertical padding (DIP, default 4)
   $description: Space above and below task and tray button highlights from 0 to 100.
+- button:
+  - border: true
+    $name: Border (default on)
+    $description: Draws the raised gradient outline Windows puts on task button highlights, which the dock's translucency would otherwise fade out.
+  - liquidLayer: false
+    $name: Per-button liquid glass layer (default off)
+    $description: Carves every task button out of the dock as its own piece of liquid glass, sampling the backdrop directly with the same edge displacement, chromatic split, specular and fresnel as the dock. Liquid glass theme only.
+  $name: Task and tray buttons
+  $description: Appearance of the native task and tray button highlights.
 - edgeDistance: 4
   $name: Distance from screen edge (DIP, default 4)
   $description: Gap from 0 to 100. The native taskbar frame adjusts with the gap so the dock keeps its height.
@@ -226,10 +245,14 @@ constexpr DWORD kLiquidShrinkDelay = 700;
 // an unsupported build fails every one. Tune down if a broken tree costs too many
 // tree walks, up if a slow startup transition needs longer to settle.
 constexpr unsigned kRefreshRetryLimit = 10;
-#define UW_ATTENTION_LENS_CAP 8
+// Translucency of the native highlight over the dock. Also divides the rim alphas
+// below, so a rim drawn inside the plate lands at native strength after this.
+constexpr double kPlateDimScale = 0.32;
+// One lens per realized task button; UpdateFollower already refuses more than 64.
+#define UW_BUTTON_LENS_CAP 64
 #define UW_STRINGIZE_IMPL(value) #value
 #define UW_STRINGIZE(value) UW_STRINGIZE_IMPL(value)
-constexpr size_t kMaxAttentionLenses = UW_ATTENTION_LENS_CAP;
+constexpr size_t kMaxButtonLenses = UW_BUTTON_LENS_CAP;
 constexpr wchar_t kWindowClass[] = L"Windhawk.BetterUltrawideTaskbar.2";
 std::atomic<bool> g_stopping{};
 std::atomic<unsigned> g_active{};
@@ -250,6 +273,8 @@ double g_dockCornerRadius{12};
 double g_buttonCornerRadius{12};
 double g_buttonVerticalPadding{4};
 double g_dockEdgeDistance{4};
+bool g_keepButtonRim{true};
+bool g_buttonLiquidLayer{};
 
 // Holds off the teardown in Wh_ModBeforeUninit while a hook or callback runs.
 struct ActiveScope {
@@ -850,6 +875,7 @@ struct Root {
         double appliedOpacity{};
         bool opacityOwned{};
         bool opacityWasLocal{};
+        ShapeVisual rim{nullptr};
         Visual visual{nullptr};
         CompositionGeometricClip clip{nullptr};
         CompositionRoundedRectangleGeometry clipGeometry{nullptr};
@@ -895,15 +921,20 @@ struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
         float halfSize[2]{};
         float radius{};
         LiquidSettings optics;
-        float attentionRects[kMaxAttentionLenses][4]{};
-        float attentionTints[kMaxAttentionLenses][4]{};
-        float attentionRadii[kMaxAttentionLenses][4]{};
-        uint32_t attentionCount{};
-        float attentionRefraction{};
-        float attentionTintOpacity{};
-        float attentionPadding{};
+        float lensRects[kMaxButtonLenses][4]{};
+        float lensTints[kMaxButtonLenses][4]{};
+        float lensRadii[kMaxButtonLenses][4]{};
+        uint32_t lensCount{};
+        float lensRefraction{};
+        float alertTintOpacity{};
+        float lensBlend{};
     };
     static_assert(sizeof(LensConstants) % 16 == 0);
+    // Pins the cbuffer arithmetic the HLSL side relies on: a 64-byte header,
+    // three float4 arrays, then four trailing scalars. Adding a member without
+    // accounting for it here would silently shift every lens the shader reads.
+    static_assert(sizeof(LensConstants) ==
+                  64 + 3 * 16 * kMaxButtonLenses + 16);
 
     struct CopyConstants {
         float offset[2]{};
@@ -948,13 +979,13 @@ cbuffer Lens : register(b0) {
     float opacity;
     float brightness;
     float blurAmount;
-    float4 attentionRects[ATTENTION_LENS_CAP];
-    float4 attentionTints[ATTENTION_LENS_CAP];
-    float4 attentionRadii[ATTENTION_LENS_CAP];
-    uint attentionCount;
-    float attentionRefraction;
-    float attentionTintOpacity;
-    float attentionPadding;
+    float4 lensRects[BUTTON_LENS_CAP];
+    float4 lensTints[BUTTON_LENS_CAP];
+    float4 lensRadii[BUTTON_LENS_CAP];
+    uint lensCount;
+    float lensRefraction;
+    float alertTintOpacity;
+    float lensBlend;
 };
 cbuffer Copy : register(b1) {
     float2 copyOffset;
@@ -1032,6 +1063,74 @@ float bevelHeightFor(float inside, float depthRadius) {
 float3 blurredColor(float2 pixel) {
     return blurredBackdrop.SampleLevel(linearClamp, pixel / imageSize, 0).rgb;
 }
+// One glass surface. The dock and every button are the same material at different
+// scales, so they share this and differ only in the gains handed in.
+struct Glass {
+    float distance;
+    float inside;
+    float3 normal;
+    float depth;
+    float2 shift;
+    float edge;
+};
+Glass glassAt(float2 p, float2 halfExtent, float4 radii, float depthRadius,
+              float refractionAmount, float shiftGain, float radialGain,
+              float edgeGain) {
+    Glass g;
+    g.distance = roundedDistanceForCorners(p, halfExtent, radii);
+    g.inside = -g.distance;
+    float e = 2;
+    float opticalInside = -opticalDistanceForCorners(p, halfExtent, radii);
+    float lensZ = min(depthRadius, min(halfExtent.x, halfExtent.y));
+    float hCenter = bevelHeightFor(opticalInside, lensZ);
+    float2 gradient = float2(
+        bevelHeightFor(-opticalDistanceForCorners(p + float2(e, 0), halfExtent, radii), lensZ) -
+            bevelHeightFor(-opticalDistanceForCorners(p - float2(e, 0), halfExtent, radii), lensZ),
+        bevelHeightFor(-opticalDistanceForCorners(p + float2(0, e), halfExtent, radii), lensZ) -
+            bevelHeightFor(-opticalDistanceForCorners(p - float2(0, e), halfExtent, radii), lensZ)) / (2 * e);
+    g.normal = normalize(float3(-gradient, 1));
+    g.depth = smoothstep(0, max(lensZ, 0.5), opticalInside);
+    float refractivePower = 1 - 1 / 1.5;
+    float normalizedThickness = hCenter / max(lensZ, 0.5);
+    g.shift = gradient * refractivePower * (2 + normalizedThickness * 0.5) *
+              refractionAmount * shiftGain;
+    g.shift += -p / max(halfExtent, 1) * refractionAmount * radialGain * g.depth;
+    g.edge = smoothstep(min(halfExtent.x, halfExtent.y) * edgeGain, 0, g.inside);
+    return g;
+}
+// Refracted, chromatically split and optionally blurred backdrop for one surface.
+float3 refractedBackdrop(float2 pixel, Glass g) {
+    float chromaPixels = chroma * 36 * (g.edge * 0.7 + 0.3);
+    float2 chromaShift = g.normal.xy * chromaPixels;
+    float2 samplePixel = pixel + g.shift;
+    float3 sharp;
+    sharp.r = backdrop.SampleLevel(linearClamp,
+        (samplePixel + chromaShift) / imageSize, 0).r;
+    sharp.g = backdrop.SampleLevel(linearClamp, samplePixel / imageSize, 0).g;
+    sharp.b = backdrop.SampleLevel(linearClamp,
+        (samplePixel - chromaShift) / imageSize, 0).b;
+    if (blurAmount > 0.001)
+        return lerp(sharp, blurredColor(samplePixel), 1 - g.edge * 0.15);
+    return sharp;
+}
+// Specular, fresnel, rim and inner stroke for one surface.
+float3 glassLighting(Glass g, float2 p, float2 halfExtent, out float fresnelAmount) {
+    fresnelAmount = pow(1 - abs(g.normal.z), 4) * fresnel;
+    float3 view = float3(0, 0, 1);
+    float highlight = pow(saturate(dot(g.normal,
+        normalize(normalize(float3(0.4, 0.7, 1)) + view))), 90);
+    highlight += pow(saturate(dot(g.normal,
+        normalize(normalize(float3(-0.3, -0.5, 1)) + view))), 50) * 0.3;
+    float innerStroke = smoothstep(-2.5, -1.5, g.distance) *
+                        (1 - smoothstep(-1, 0, g.distance));
+    float topBias = 0.5 + 0.5 * (-p.y / halfExtent.y);
+    innerStroke *= 0.4 + 0.6 * topBias;
+    float rim = g.edge * edgeHighlight * 0.22;
+    float innerGlow = smoothstep(5, 0, g.inside) * edgeHighlight * 0.15;
+    float environment = (g.normal.y * 0.5 + 0.5) * fresnelAmount * 0.08;
+    return highlight * specular + rim + innerGlow +
+           innerStroke * edgeHighlight * 0.55 + environment;
+}
 float4 ps(VertexOutput input) : SV_Target {
     float2 pixel = input.position.xy;
     float2 p = pixel - center;
@@ -1040,103 +1139,50 @@ float4 ps(VertexOutput input) : SV_Target {
     float4 original = backdrop.SampleLevel(linearClamp, pixel / imageSize, 0);
     if (original.a <= 0.001) return 0;
 
+    // Each button is a glass surface in its own right, carved out of the dock rather
+    // than layered over it: where a button covers a pixel the dock's glass is not
+    // shaded at all and the button refracts the backdrop itself, so the two
+    // materials' rim and specular never stack. Buttons do not overlap, so the first
+    // hit wins and the cheap distance rejects every other lens. The alert tint
+    // applies only to the lenses flagged for it in w.
+    float coverage = 0;
+    float3 buttonColor = 0;
+    for (uint i = 0; i < min(lensCount, BUTTON_LENS_CAP); ++i) {
+        float4 rect = lensRects[i];
+        float2 itemPoint = pixel - rect.xy;
+        float4 itemRadii = lensRadii[i];
+        if (roundedDistanceForCorners(itemPoint, rect.zw, itemRadii) > 0.5)
+            continue;
+        Glass item = glassAt(itemPoint, rect.zw, itemRadii, zRadius * 0.65,
+                             lensRefraction, 18, 3, 0.45);
+        float itemMask = 1 - smoothstep(-1.5, 0.5, item.distance);
+        if (itemMask <= 0) continue;
+        buttonColor = refractedBackdrop(pixel, item);
+        buttonColor *= (1 + brightness) * (1 + 0.08 * item.depth);
+        buttonColor = lerp(buttonColor, lensTints[i].rgb,
+                           alertTintOpacity * lensTints[i].a);
+        float itemFresnel;
+        buttonColor += glassLighting(item, itemPoint, rect.zw, itemFresnel);
+        buttonColor = lerp(buttonColor, 1, itemFresnel * 0.2);
+        coverage = itemMask * lensBlend;
+        break;
+    }
+
     // Biconvex pill profile adapted from ybouane/liquidglass (MIT):
     // https://github.com/ybouane/liquidglass. The curved height field creates
-    // the reference's raised glass distortion across the whole surface.
-    float inside = -distance;
-    float e = 2;
-    float opticalInside = -opticalDistance(p);
-    float lensZ = min(zRadius, min(halfSize.x, halfSize.y));
-    float hCenter = bevelHeightFor(opticalInside, lensZ);
-    float2 heightGradient = float2(
-        bevelHeightFor(-opticalDistance(p + float2(e, 0)), lensZ) -
-            bevelHeightFor(-opticalDistance(p - float2(e, 0)), lensZ),
-        bevelHeightFor(-opticalDistance(p + float2(0, e)), lensZ) -
-            bevelHeightFor(-opticalDistance(p - float2(0, e)), lensZ)) / (2 * e);
-    float3 normal = normalize(float3(-heightGradient, 1));
-    float depth = smoothstep(0, lensZ, opticalInside);
-    float refractivePower = 1 - 1 / 1.5;
-    float normalizedThickness = hCenter / max(lensZ, 0.5);
-    float2 shift = heightGradient * refractivePower *
-        (2 + normalizedThickness * 0.5) * refraction * 30;
-    shift += -p / max(halfSize, 1) * refraction * 4 * depth;
-
-    float maxDepth = min(halfSize.x, halfSize.y);
-    float edge = smoothstep(maxDepth * 0.35, 0, inside);
-    float chromaPixels = chroma * 36 * (edge * 0.7 + 0.3);
-    float2 chromaShift = normal.xy * chromaPixels;
-    float2 samplePixel = pixel + shift;
-    float3 sharp;
-    sharp.r = backdrop.SampleLevel(linearClamp,
-        (samplePixel + chromaShift) / imageSize, 0).r;
-    sharp.g = backdrop.SampleLevel(linearClamp,
-        samplePixel / imageSize, 0).g;
-    sharp.b = backdrop.SampleLevel(linearClamp,
-        (samplePixel - chromaShift) / imageSize, 0).b;
-    float3 color = sharp;
-    if (blurAmount > 0.001)
-        color = lerp(sharp, blurredColor(samplePixel),
-                     1 - edge * 0.15);
-    color *= (1 + brightness) * (1 + 0.06 * depth);
-
-    float fresnelAmount = pow(1 - abs(normal.z), 4) * fresnel;
-    float3 view = float3(0, 0, 1);
-    float highlight = pow(saturate(dot(normal,
-        normalize(normalize(float3(0.4, 0.7, 1)) + view))), 90);
-    highlight += pow(saturate(dot(normal,
-        normalize(normalize(float3(-0.3, -0.5, 1)) + view))), 50) * 0.3;
-    color += highlight * specular;
-
-    float innerStroke = smoothstep(-2.5, -1.5, distance) *
-                        (1 - smoothstep(-1, 0, distance));
-    float topBias = 0.5 + 0.5 * (-p.y / halfSize.y);
-    innerStroke *= 0.4 + 0.6 * topBias;
-    float rim = edge * edgeHighlight * 0.22;
-    float innerGlow = smoothstep(5, 0, inside) * edgeHighlight * 0.15;
-    float environment = (normal.y * 0.5 + 0.5) * fresnelAmount * 0.08;
-    color += rim + innerGlow + innerStroke * edgeHighlight * 0.55 + environment;
-    color = lerp(color, 1, fresnelAmount * 0.2);
-
-    // Attention is a second, smaller lens over the shared dock capture. Hover
-    // remains the native animated plate with reduced opacity.
-    for (uint i = 0; i < min(attentionCount, ATTENTION_LENS_CAP); ++i) {
-        float4 rect = attentionRects[i];
-        float2 itemPoint = pixel - rect.xy;
-        float4 itemRadii = attentionRadii[i];
-        float itemDistance = roundedDistanceForCorners(
-            itemPoint, rect.zw, itemRadii);
-        if (itemDistance > 0) continue;
-        float itemInside = -itemDistance;
-        float itemZ = min(zRadius * 0.65, min(rect.z, rect.w));
-        float2 itemGradient = float2(
-            bevelHeightFor(-opticalDistanceForCorners(itemPoint + float2(2, 0), rect.zw, itemRadii), itemZ) -
-                bevelHeightFor(-opticalDistanceForCorners(itemPoint - float2(2, 0), rect.zw, itemRadii), itemZ),
-            bevelHeightFor(-opticalDistanceForCorners(itemPoint + float2(0, 2), rect.zw, itemRadii), itemZ) -
-                bevelHeightFor(-opticalDistanceForCorners(itemPoint - float2(0, 2), rect.zw, itemRadii), itemZ)) / 4;
-        float itemDepth = smoothstep(0, max(itemZ, 0.5), itemInside);
-        float2 itemShift = itemGradient * (1 - 1 / 1.5) *
-            attentionRefraction * 18;
-        itemShift += -itemPoint / max(rect.zw, 1) *
-            attentionRefraction * 3 * itemDepth;
-        float3 itemGlass = blurAmount > 0.001
-            ? blurredColor(pixel + itemShift)
-            : backdrop.SampleLevel(
-                  linearClamp, (pixel + itemShift) / imageSize, 0).rgb;
-        itemGlass *= (1 + brightness) * (1 + 0.08 * itemDepth);
-        float itemEdge = smoothstep(min(rect.z, rect.w) * 0.45, 0, itemInside);
-        float itemMask = 1 - smoothstep(-1.5, 0.5, itemDistance);
-        color = lerp(color, itemGlass, itemMask * 0.72);
-        color = lerp(color, attentionTints[i].rgb,
-                     itemMask * attentionTintOpacity);
-        float itemInnerStroke = smoothstep(-2.5, -1.5, itemDistance) *
-            (1 - smoothstep(-1, 0, itemDistance));
-        float itemTopBias = 0.5 + 0.5 * (-itemPoint.y / rect.w);
-        itemInnerStroke *= 0.4 + 0.6 * itemTopBias;
-        float itemRim = itemEdge * edgeHighlight * 0.22;
-        float itemInnerGlow = smoothstep(5, 0, itemInside) *
-                              edgeHighlight * 0.15;
-        color += itemMask * (itemRim + itemInnerGlow +
-            itemInnerStroke * edgeHighlight * 0.55);
+    // the reference's raised glass distortion across the whole surface. These are
+    // the dock's gains; radius is already clamped to min(halfSize), so four equal
+    // corners here match the single-radius distance functions this replaced.
+    float3 color = buttonColor;
+    if (coverage < 0.999) {
+        Glass dock = glassAt(p, halfSize, float4(radius, radius, radius, radius),
+                             zRadius, refraction, 30, 4, 0.35);
+        float3 dockColor = refractedBackdrop(pixel, dock);
+        dockColor *= (1 + brightness) * (1 + 0.06 * dock.depth);
+        float fresnelAmount;
+        dockColor += glassLighting(dock, p, halfSize, fresnelAmount);
+        dockColor = lerp(dockColor, 1, fresnelAmount * 0.2);
+        color = lerp(dockColor, buttonColor, coverage);
     }
 
     float mask = 1 - smoothstep(-1.5, 0.5, distance);
@@ -1214,8 +1260,8 @@ float4 ps(VertexOutput input) : SV_Target {
             auto compile = [](const char* entry, const char* target) {
                 winrt::com_ptr<ID3DBlob> code;
                 D3D_SHADER_MACRO macros[]{
-                    {"ATTENTION_LENS_CAP",
-                     UW_STRINGIZE(UW_ATTENTION_LENS_CAP)},
+                    {"BUTTON_LENS_CAP",
+                     UW_STRINGIZE(UW_BUTTON_LENS_CAP)},
                     {nullptr, nullptr}};
                 winrt::check_hresult(D3DCompile(
                     kShader, sizeof(kShader) - 1, "liquid-glass", macros,
@@ -1782,7 +1828,7 @@ bool DeferLiquidShrink(float currentHalfWidth, float nextHalfWidth,
 
 #undef UW_STRINGIZE
 #undef UW_STRINGIZE_IMPL
-#undef UW_ATTENTION_LENS_CAP
+#undef UW_BUTTON_LENS_CAP
 
 winrt::weak_ref<FrameworkElement> MotionEvent(
     void* abi, Root::Source::Life life, bool cancelled = false,
@@ -2010,6 +2056,14 @@ void RestoreStatePlate(Root::StatePlate& state) {
             else
                 Wh_Log(L"[UWITEM] state plate clip ownership lost");
         }
+        if (state.rim) {
+            if (Hosting::ElementCompositionPreview::GetElementChildVisual(
+                    state.element) == state.rim)
+                Hosting::ElementCompositionPreview::SetElementChildVisual(
+                    state.element, nullptr);
+            else
+                Wh_Log(L"[UWITEM] state plate rim ownership lost");
+        }
         if (opacityMatch) {
             if (state.opacityWasLocal)
                 state.element.Opacity(state.originalOpacity);
@@ -2022,6 +2076,7 @@ void RestoreStatePlate(Root::StatePlate& state) {
     }
     state.opacityOwned = false;
     state.opacityWasLocal = false;
+    state.rim = nullptr;
     state.visual = nullptr;
     state.clip = nullptr;
     state.clipGeometry = nullptr;
@@ -2038,6 +2093,36 @@ void BlockStatePlate(Root::StatePlate& state) {
     state.blocked = true;
 }
 
+// Replicates the native rim, measured off a live taskbar: a gradient band that is
+// black along the bottom edge in light theme and white along the top in dark. The
+// native brush spans an absolute 3 DIP, but only the two horizontal edges of a
+// 1-DIP stroke ever sample it, so a relative top-to-bottom ramp carries the same
+// cue. Alphas are divided by the plate dim so the result lands at native strength
+// after the element opacity multiplies it.
+ShapeVisual ButtonRim(CompositionRoundedRectangleGeometry const& outline,
+                      bool dark) {
+    auto compositor = outline.Compositor();
+    auto visual = compositor.CreateShapeVisual();
+    visual.RelativeSizeAdjustment({1, 1});
+    auto lift = [](unsigned alpha) {
+        return static_cast<uint8_t>(std::min<unsigned>(
+            255, static_cast<unsigned>(std::lround(alpha / kPlateDimScale))));
+    };
+    using Color = winrt::Windows::UI::Color;
+    auto gradient = compositor.CreateLinearGradientBrush();
+    gradient.StartPoint({0, 0});
+    gradient.EndPoint({0, 1});
+    gradient.ColorStops().Append(compositor.CreateColorGradientStop(
+        0, dark ? Color{lift(0x1A), 255, 255, 255} : Color{lift(0x05), 0, 0, 0}));
+    gradient.ColorStops().Append(compositor.CreateColorGradientStop(
+        1, dark ? Color{lift(0x0F), 255, 255, 255} : Color{lift(0x0F), 0, 0, 0}));
+    auto shape = compositor.CreateSpriteShape(outline);
+    shape.StrokeBrush(gradient);
+    shape.StrokeThickness(2);  // Outer half is clipped, leaving a 1-DIP rim.
+    visual.Shapes().Append(shape);
+    return visual;
+}
+
 void PrepareStatePlate(Root& root, Root::StatePlate& state,
                        DockInsets insets) {
     if (state.blocked || !state.element) return;
@@ -2046,6 +2131,10 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state,
         auto parent = Media::VisualTreeHelper::GetParent(plate)
                           .try_as<FrameworkElement>();
         if (!parent) return;
+        // Dim the whole element. Mirroring Windows' per-state Background instead
+        // was tried and reverted: the resting value comes from the template and
+        // InactiveNormal sets no brush, so a local write outranks both and the
+        // hover highlight never goes away.
         if (!state.opacityOwned) {
             state.originalOpacity = plate.Opacity();
             // A template or visual-state value must be handed back by clearing
@@ -2056,7 +2145,7 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state,
             state.appliedOpacity =
                 g_theme == DockTheme::Native
                     ? state.originalOpacity
-                    : state.originalOpacity * 0.32;
+                    : state.originalOpacity * kPlateDimScale;
             state.opacityOwned = true;
         }
         plate.Opacity(state.appliedOpacity);
@@ -2127,6 +2216,17 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state,
                 state.clipGeometry);
             state.visual.Clip(state.clip);
         }
+        // Only the fill plate. BackgroundBorder carries the same native gradient on
+        // its own control, and a control holding both would otherwise get two
+        // stacked rims. Never take a child visual someone else is using.
+        if (g_keepButtonRim && !state.rim &&
+            plate.Name() == L"BackgroundElement" &&
+            !Hosting::ElementCompositionPreview::GetElementChildVisual(plate)) {
+            state.rim = ButtonRim(state.clipGeometry,
+                                  plate.ActualTheme() == ElementTheme::Dark);
+            Hosting::ElementCompositionPreview::SetElementChildVisual(
+                plate, state.rim);
+        }
         double scaleY = state.stretch ? state.stretch.ScaleY() : 1;
         float radius = static_cast<float>(std::min(
             {g_buttonCornerRadius, static_cast<double>(rect.Width) / 2,
@@ -2174,7 +2274,7 @@ void RestoreStatePlates(Root& root) {
 }
 
 void RefreshAttentionStates(Root& root) {
-    // AddAttentionLenses is the only reader, and PrepareLiquid returns before it
+    // AddButtonLenses is the only reader, and PrepareLiquid returns before it
     // on every other theme. HasAttentionState walks four levels of visual tree and
     // every visual state group per source, on every coalesced state change.
     if (g_theme != DockTheme::Liquid) return;
@@ -2419,12 +2519,19 @@ void ScheduleLiquidRetry(OwnedDock& dock, HRESULT error) {
            error, delay);
 }
 
-void AddAttentionLenses(Root& root, LiquidRenderer::LensConstants& lens,
+void AddButtonLenses(Root& root, LiquidRenderer::LensConstants& lens,
                         double scale) {
+    size_t dropped = 0;
     for (auto const& source : root.sources) {
-        if (lens.attentionCount == kMaxAttentionLenses) break;
         auto element = source.element.get();
-        if (!element || !source.requestingAttention) continue;
+        if (!element) continue;
+        // Attention always earns a lens. Every other button only when the
+        // per-button layer is switched on.
+        if (!source.requestingAttention && !g_buttonLiquidLayer) continue;
+        if (lens.lensCount == kMaxButtonLenses) {
+            ++dropped;
+            continue;
+        }
         std::vector<Controls::Border> plates;
         CollectStatePlates(element, plates, 4);
         auto plate = std::find_if(plates.begin(), plates.end(),
@@ -2433,28 +2540,43 @@ void AddAttentionLenses(Root& root, LiquidRenderer::LensConstants& lens,
                                              L"BackgroundElement";
                                   });
         if (plate == plates.end()) continue;
-        auto point = plate->TransformToVisual(root.dock.background)
-                         .TransformPoint({0, 0});
-        double width = plate->ActualWidth();
-        double height = plate->ActualHeight();
-        if (!std::isfinite(point.X) || !std::isfinite(point.Y) ||
+        // The plate spans the whole taskbar row; what is visible is the region
+        // PrepareStatePlate clipped it to, which is already computed and already
+        // accounts for the button padding. Transforming that rect carries any
+        // stretch with it, since TransformToVisual includes the RenderTransform.
+        auto owned = std::find_if(
+            root.statePlates.begin(), root.statePlates.end(),
+            [&](auto const& candidate) { return candidate.element == *plate; });
+        if (owned == root.statePlates.end() || !owned->clipGeometry) continue;
+        auto offset = owned->clipGeometry.Offset();
+        auto extent = owned->clipGeometry.Size();
+        auto transform = plate->TransformToVisual(root.dock.background);
+        auto topLeft = transform.TransformPoint({offset.x, offset.y});
+        auto bottomRight = transform.TransformPoint(
+            {offset.x + extent.x, offset.y + extent.y});
+        double width = bottomRight.X - topLeft.X;
+        double height = bottomRight.Y - topLeft.Y;
+        if (!std::isfinite(topLeft.X) || !std::isfinite(topLeft.Y) ||
             width <= 2 || height <= 2)
             continue;
-        auto index = lens.attentionCount++;
-        lens.attentionRects[index][0] = static_cast<float>(
-            (point.X + width / 2) * scale);
-        lens.attentionRects[index][1] = static_cast<float>(
-            (point.Y + height / 2) * scale);
-        lens.attentionRects[index][2] = static_cast<float>(width * scale / 2);
-        lens.attentionRects[index][3] = static_cast<float>(height * scale / 2);
+        auto index = lens.lensCount++;
+        lens.lensRects[index][0] = static_cast<float>(
+            (topLeft.X + width / 2) * scale);
+        lens.lensRects[index][1] = static_cast<float>(
+            (topLeft.Y + height / 2) * scale);
+        lens.lensRects[index][2] = static_cast<float>(width * scale / 2);
+        lens.lensRects[index][3] = static_cast<float>(height * scale / 2);
 
         winrt::Windows::UI::Color tint{255, 232, 72, 68};
         if (auto brush = plate->Background().try_as<Media::SolidColorBrush>())
             tint = brush.Color();
-        lens.attentionTints[index][0] = tint.R / 255.0f;
-        lens.attentionTints[index][1] = tint.G / 255.0f;
-        lens.attentionTints[index][2] = tint.B / 255.0f;
-        lens.attentionTints[index][3] = 0;
+        lens.lensTints[index][0] = tint.R / 255.0f;
+        lens.lensTints[index][1] = tint.G / 255.0f;
+        lens.lensTints[index][2] = tint.B / 255.0f;
+        // The fourth component selects the alert tint, so a plain button lens
+        // refracts without being coloured.
+        lens.lensTints[index][3] =
+            source.requestingAttention ? 1.0f : 0.0f;
         // The visible plate is its own rounded rect intersected with our clip, and
         // a clip can only take area away, so the larger radius wins per corner. The
         // lens tracked the native radius alone and so under-rounded whenever
@@ -2466,11 +2588,17 @@ void AddAttentionLenses(Root& root, LiquidRenderer::LensConstants& lens,
                                     std::pair{1, corners.TopRight},
                                     std::pair{2, corners.BottomRight},
                                     std::pair{3, corners.BottomLeft}})
-            lens.attentionRadii[index][slot] = static_cast<float>(
+            lens.lensRadii[index][slot] = static_cast<float>(
                 std::max(corner, clipRadius) * scale);
     }
-    lens.attentionRefraction = lens.optics.refraction * 0.78f;
-    lens.attentionTintOpacity = 0.22f;
+    if (dropped)
+        Wh_Log(L"[UWLIQUID] %zu button lenses past the %zu cap", dropped,
+               kMaxButtonLenses);
+    lens.lensRefraction = lens.optics.refraction * 0.78f;
+    lens.alertTintOpacity = 0.22f;
+    // Carve the dock away under a button when the per-button layer is on. A lone
+    // attention lens keeps the layered blend it has always had.
+    lens.lensBlend = g_buttonLiquidLayer ? 1.0f : 0.72f;
 }
 
 void PrepareLiquid(Root& root, Measurements const& m) {
@@ -2534,7 +2662,7 @@ void PrepareLiquid(Root& root, Measurements const& m) {
             EffectiveDockRadius(dockWidth, dockHeight) * scale);
         lens.optics = g_liquidSettings;
         lens.optics.zRadius *= static_cast<float>(scale);
-        AddAttentionLenses(root, lens, scale);
+        AddButtonLenses(root, lens, scale);
         if (DeferLiquidShrink(
                 dock.liquid->CurrentHalfWidth(), lens.halfSize[0],
                 GetTickCount64(), dock.liquidShrinkReadyAt,
@@ -3212,6 +3340,8 @@ BOOL Wh_ModInit() {
         Wh_GetIntSetting(L"buttonVerticalPadding"), 0, 100);
     g_dockEdgeDistance = std::clamp(
         Wh_GetIntSetting(L"edgeDistance"), 0, 100);
+    g_keepButtonRim = Wh_GetIntSetting(L"button.border") != 0;
+    g_buttonLiquidLayer = Wh_GetIntSetting(L"button.liquidLayer") != 0;
     auto theme = WindhawkUtils::StringSetting::make(L"theme");
     g_theme = ParseTheme(theme.get());
     if (g_theme == DockTheme::Liquid) {
