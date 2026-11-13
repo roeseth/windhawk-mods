@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.4.10
+// @version         0.4.11
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -81,43 +81,44 @@ floats the dock **Distance from screen edge** away from the screen edge with eve
 corner rounded. **Edge** puts the dock on the screen edge: its corners there are
 square and its far corners keep the dock corner radius. Edge ignores the edge
 distance, so the taskbar is that much shorter and the dock keeps its height.
-**Edge arc** is Edge plus a concave arc of the dock corner radius where each
-outer side meets the screen edge, so the dock flares out along it like a tab.
-With Separate, the facing sides of the two bars meet the screen edge straight;
-**Arc the inner edges** curves them out along it too, with the same arc as the
-outer sides.
-**Slanted ends** curves the dock's ends out toward the screen edge, the facing
-ends of Separate's two bars too. Every convex curve rounds at the dock corner
-radius, as far as each curve allows, and every concave one at **Concave
-radius** (18 DIP by default), up to the room the convex curves leave, the same
-in both layouts. With Smaller tray, Unified's step keeps the convex radius as
-far as it fits and rounds its concave curve as far as the rest of the step
-allows. Every curve keeps clear of the buttons and the tray. Every end sits
-24 DIP from its nearest icon: the Start end from the Start icon, the tray's
-outer end from the last tray icon, and Separate's facing ends from the last
-button's icon and the first tray icon. Unified's step sits at least 24 DIP
-from the last button's icon.
+**Edge arc** also sits on the screen edge, with a concave arc where each side
+meets it, so the dock flares out along it like a tab, the facing sides of
+Separate's two bars included. Each flare and the far corner above it are one
+smooth S, not the dock corner radius: a convex arc and a concave arc of the
+same radius, tangent where they meet. Every curve of the dock shares one
+radius, the shorter bar's: it comes from the tray band's height, the whole
+dock's without Smaller tray, and the Curve angle, so the dock's height is the
+only size to set. The tray side's S fills its band with no straight run between
+its arcs; a taller end, the button side's with Smaller tray, runs straight at
+the Curve angle between them. Every curve keeps clear of the buttons and
+the tray. Every end sits 24 DIP from its nearest icon: the Start end from the
+Start icon, the tray's outer end from the last tray icon, and Separate's facing
+ends from the last button's icon and the first tray icon. Unified's step sits
+at least 24 DIP from the last button's icon.
 Where the dock is too wide for its monitor, the tray's outer end first meets
 the screen's side square instead of curving off it, then Separate's bars close
 in down to their facing curves touching, and then the buttons move left.
-**Curve angle** (70 degrees by default, 30 to 85) is how steep the middle of
-each curve is, from the screen edge: higher is steeper and narrower.
+**Curve angle** (90 degrees by default, 30 to 90) is how steep the middle of
+each curve is, from the screen edge: higher is steeper and narrower, and 90
+stands the ends upright. Below 90 the dock's ends lean out toward the screen
+edge, Separate's facing ends too.
 **Smaller tray** lowers the tray's side of the dock by **Tray height reduction**
 (8 DIP by default) on the side away from the screen edge. The limit is the
 dock's height less 24 DIP, so the tray band stays at least 24 DIP tall: 16 DIP
 on a standard 48-DIP taskbar, more on a taller one. A shorter taskbar applies
-as much of a saved reduction as it can. In Unified one long S curve joins the two
-heights in the gap before the tray, an S at the Curve angle with Slanted ends;
-in Separate the tray bar is simply shorter. The tray icons and their highlights
-center in the shorter band.
+as much of a saved reduction as it can. In Unified one S curve joins the two
+heights before the tray, at the ends' radius: a reduction shorter than the tray
+band leans less steeply than the Curve angle, and a deeper one runs straight at
+it between its two arcs. In Separate the tray bar is simply shorter. The tray
+icons and their highlights center in the shorter band. The dock's corners round
+at most half the tray band, so the dock corner radius slider ends there.
 **Whole group**, the default, centers the buttons, the gap, and the tray
 together. **Button area** centers Start through the last app button on the
 monitor, and the tray follows to their right. Every theme, the border line,
 and the Liquid shadow follow the layout and shape. They are saved as `layout`
 (`unified` or `separate`), `shape` (`island`, `edge` or `edgeArc`), `alignment`
-(`group` or `buttons`), `innerArcs`, `slantedEnds` and `smallerTray` (`true` or
-`false`), `trayReduction`, `slantAngle`, `concaveRadius` and `barDistance` in
-`[settings]`.
+(`group` or `buttons`), `smallerTray` (`true` or `false`), `trayReduction`,
+`slantAngle` and `barDistance` in `[settings]`.
 
 **Text color** can retain Windows' color, force light or dark text, or
 adapt each text element from its local composed background. Adaptive color uses
@@ -410,7 +411,6 @@ extern "C" HRESULT __stdcall CreateDirect3D11DeviceFromDXGIDevice(
 
 constexpr double kGap = 12;
 constexpr double kBarGap = 12; // Separate's default Bar distance.
-constexpr double kConcaveRadius = 18; // Slanted ends' default Concave radius.
 constexpr double kDockPadding = 8;
 constexpr double kDockInnerMargin = 4;
 constexpr float kEditorWindowRadius = 44;
@@ -614,6 +614,18 @@ settingsjson::JsonObject ParseSettingsToml(std::string_view text) {
         }
     }
     if (!version) throw std::runtime_error("Missing TOML schema version");
+    // Up to 0.4.10 a Slanted ends toggle sat beside the Curve angle, which only applied while it was on. 0.4.11's angle
+    // is the only control and 90 stands the ends upright, so the toggle becomes an angle here, the one place settings
+    // enter, and its key is dropped. A file this version writes holds no toggle, so the conversion converges.
+    if (values.HasKey(L"slantedEnds")) {
+        auto toggle = values.GetNamedValue(L"slantedEnds");
+        bool on = toggle.ValueType() == settingsjson::JsonValueType::Boolean && toggle.GetBoolean();
+        values.Remove(L"slantedEnds");
+        if (!on)
+            values.Insert(L"slantAngle", settingsjson::JsonValue::CreateNumberValue(90));
+        else if (!values.HasKey(L"slantAngle"))
+            values.Insert(L"slantAngle", settingsjson::JsonValue::CreateNumberValue(70)); // 0.4.10's default.
+    }
     return values;
 }
 
@@ -717,27 +729,19 @@ constexpr SettingField kSettingFields[]{
         .Help(L"Unified is one dock around the buttons and the tray. Separate splits it into a button bar and a tray bar, Bar distance apart."),
     SettingField{L"barDistance", L"Bar distance (DIP)", SettingKind::Number, 0, static_cast<int>(kBarGap), 0, 100}
         .Needs(L"layout", L"separate")
-        .Help(L"How far apart Separate's two bars are where they come nearest. Arcs and slanted ends on their facing sides move the bars apart, so the curves never touch. On a monitor too narrow for the dock, the bars close in, down to the curves touching, before the buttons move left."),
+        .Help(L"How far apart Separate's two bars are where they come nearest. Edge arc's flares and leaning ends on their facing sides move the bars apart, so the curves never touch. On a monitor too narrow for the dock, the bars close in, down to the curves touching, before the buttons move left."),
     SettingField{L"shape", L"Shape", SettingKind::Segmented, 0, 0, 0, 0, kShapeChoices}
         .Help(L"Island floats off the screen edge with every corner rounded. Edge sits on the screen edge, square where it meets it. Edge arc also curves out along the screen edge at each side, like a tab."),
     SettingField{L"alignment", L"Alignment", SettingKind::Segmented, 0, 0, 0, 0, kAlignmentChoices}
         .Help(L"Whole group centers the buttons and the tray together. Button area centers Start through the last app; the tray follows on the right."),
-    SettingField{L"innerArcs", L"Arc the inner edges", SettingKind::Toggle, 0, 0}.Needs(L"layout", L"separate")
-        .Needs(L"shape", L"edgeArc")
-        .Help(L"With Separate and Edge arc, the facing sides of the two bars also curve out along the screen edge, with the same arc as the outer sides."),
-    SettingField{L"slantedEnds", L"Slanted ends", SettingKind::Toggle, 0, 0}
-        .Help(L"Curves the dock's ends out toward the screen edge, the facing ends of Separate's two bars too. Every convex curve rounds at the dock's corner radius as far as each curve allows, and every concave one at Concave radius up to the room the convex curves leave. The curves keep clear of the buttons and the tray; every end sits 24 DIP from its nearest icon. With Smaller tray, the step to the tray becomes an S of the same kind, at least 24 DIP from the last button's icon. Where the dock is too wide for its monitor, the tray's end meets the screen's side square."),
-    SettingField{L"slantAngle", L"Curve angle (°)", SettingKind::Number, 0, 70, 30, 85}.Needs(L"slantedEnds")
-        .Help(L"How steep the middle of the curve is, from the screen edge: higher is steeper and narrower."),
-    SettingField{L"concaveRadius", L"Concave radius (DIP)", SettingKind::Number, 0, static_cast<int>(kConcaveRadius), 0, 100}
-        .Needs(L"slantedEnds")
-        .Help(L"The radius of the slanted ends' concave curves: where Edge arc's ends flare onto the screen edge and where Smaller tray's step lands. The dock corner radius sets the convex ones. Where an end is too short for both, the concave curves take the room the convex ones leave; Smaller tray's step rounds its concave curve as far as the rest of the step allows, so a short step changes no other curve."),
+    SettingField{L"slantAngle", L"Curve angle (°)", SettingKind::Number, 0, 90, 30, 90}
+        .Help(L"How steep the middle of each curve is, from the screen edge: higher is steeper and narrower, and 90 stands the ends upright. Below 90 the dock's ends lean out toward the screen edge, the facing ends of Separate's two bars too. Every curve shares one radius, the shorter bar's: a taller end runs straight at this angle between its two arcs, and Unified's step to a tray reduced by less than the tray band's height leans less steeply. Every curve keeps clear of the buttons and the tray; every end sits 24 DIP from its nearest icon, and with Smaller tray the step to the tray sits at least 24 DIP from the last button's icon. Where the dock is too wide for its monitor, the tray's end meets the screen's side square."),
     SettingField{L"smallerTray", L"Smaller tray", SettingKind::Toggle, 0, 0}
         .Help(L"Lowers the tray's side of the dock on the side away from the screen edge. Unified joins the two heights with an S curve before the tray; Separate shortens the tray bar."),
     SettingField{L"trayReduction", L"Tray height reduction (DIP)", SettingKind::Number, 0, 8, 1, 100}.Needs(L"smallerTray")
         .Help(L"How much lower the tray side is. The limit is the dock's height less 24 DIP, so the tray band keeps at least 24 DIP."),
     SettingField{L"cornerRadius", L"Dock corner radius (DIP)", SettingKind::Number, 0, 12, 0, 100}.Opens(L"Geometry")
-        .Help(L"Rounded corners are limited to half the visible shape's width or height."),
+        .Help(L"Rounded corners are limited to half the visible shape's width or height, so the slider ends at half the dock's height, or half the tray's with Smaller tray. Edge arc's curves and Smaller tray's step take their radius from the tray band and the Curve angle instead."),
     SettingField{L"buttonCornerRadius", L"Button corner radius (DIP)", SettingKind::Number, 0, 12, 0, 100}
         .Help(L"Rounded corners are limited to half the visible shape's width or height."),
     SettingField{L"buttonVerticalPadding", L"Button vertical padding (DIP)", SettingKind::Number, 0, 4, 0, 100}
@@ -1072,21 +1076,17 @@ struct DockStyle {
     DockShape shape{};
     DockAlignment alignment{};
     DockLayout layout{};
-    bool innerArcs{};
     double trayReduction{}; // 0 with Smaller tray off.
-    double slant{}; // Slanted ends: degrees the walls lean from upright, 90 less the Curve angle; 0 off.
+    double slant{}; // Degrees the walls lean from upright, 90 less the Curve angle; 0 at 90, where they stand upright.
     double barGap{kBarGap}; // Separate: how far apart the two bars are where they come nearest.
-    double concave{kConcaveRadius}; // Slanted ends: the concave curves' radius, as the corner radius is the convex ones'.
 };
 DockStyle ReadDockStyle(settingsjson::JsonObject const& values) {
     return {DockShape(LocalChoice(values, L"shape")),
             DockAlignment(LocalChoice(values, L"alignment")),
             DockLayout(LocalChoice(values, L"layout")),
-            LocalBool(values, L"innerArcs"),
             LocalBool(values, L"smallerTray") ? LocalClamped(values, L"trayReduction") : 0.0,
-            LocalBool(values, L"slantedEnds") ? 90.0 - LocalClamped(values, L"slantAngle") : 0.0,
-            double(LocalClamped(values, L"barDistance")),
-            double(LocalClamped(values, L"concaveRadius"))};
+            90.0 - LocalClamped(values, L"slantAngle"),
+            double(LocalClamped(values, L"barDistance"))};
 }
 DockStyle g_dockStyle;
 
@@ -2092,7 +2092,9 @@ void CloseEditorPreview(SettingsEditor& editor);
 void LayoutEditor(SettingsEditor& editor);
 void UpdatePreviewForeground(SettingsEditor& editor);
 void ApplyPreviewMetrics(SettingsEditor& editor, TaskbarPreviewMetrics const& metrics);
-void UpdateTrayReductionMaximum(SettingsEditor& editor, settingsjson::JsonObject const& saved);
+void UpdateSliderMaxima(SettingsEditor& editor, settingsjson::JsonObject const& saved,
+                        settingsjson::JsonObject const& page);
+settingsjson::JsonObject EditorPageValues(SettingsEditor const& editor, int page);
 void ChooseTrayImage(SettingsEditor& editor, std::wstring const& key);
 void OpenCatalogPicker(SettingsEditor& editor, std::wstring const& key);
 bool CatalogPreviewLight(SettingsEditor const& editor);
@@ -2270,6 +2272,7 @@ void UpdateEditorEnabled(SettingsEditor& editor) {
 void EditorChanged(SettingsEditor& editor) {
     if (editor.syncing) return;
     editor.dirty = true;
+    UpdateSliderMaxima(editor, editor.savedValues, EditorPageValues(editor, 0));
     UpdateEditorEnabled(editor);
     EditorStatus(editor, UpdateEditorValidation(editor)?L"Unsaved changes. Save to apply.":
         L"Check the highlighted values. The preview keeps their last valid settings.");
@@ -2796,7 +2799,7 @@ void ReloadEditor(SettingsEditor& editor) {
         }
         auto values = ParseSettingsToml(SettingsDocument(local));
         editor.trayOverrides = ReadTrayOverrides(local);
-        UpdateTrayReductionMaximum(editor, values);
+        UpdateSliderMaxima(editor, values, values);
         for (size_t i = 0; i < std::size(kSettingFields); ++i) {
             auto const& field = kSettingFields[i];
             auto const& control = editor.controls[i];
@@ -2914,7 +2917,7 @@ bool SaveEditor(SettingsEditor& editor) {
         editor.originalDocument = document;
     }
     editor.savedValues = values;
-    UpdateTrayReductionMaximum(editor, values);
+    UpdateSliderMaxima(editor, values, EditorPageValues(editor, 0));
     UpdateEditorSurface(editor);
     editor.dirty = false;
     UpdateEditorEnabled(editor);
@@ -4622,15 +4625,15 @@ std::vector<DockFillet> Fillets(DockPolygon const& polygon) {
     return fillets;
 }
 
-// How far a slanted curve keeps outside a content plate: Smaller tray's step from the last button's, and an end
-// without an icon beside it from its content's.
+// How far a curved end keeps outside a content plate: Smaller tray's step from the last button's, and an end without an
+// icon beside it from its content's.
 constexpr double kSlantClearance = 6;
-// The gap every slanted curve beside an icon leaves beside it, moving in or out to it.
+// The gap every curve beside an icon leaves beside it, moving in or out to it.
 constexpr double kIconGap = 24;
-// An icon beside a slanted end: inset from the end's hull edge to the icon's outer side, and its depth span from the
-// hull's far side.
+// An icon beside an end: inset from the end's hull edge to the icon's outer side, and its depth span from the hull's far
+// side.
 struct IconBox { double inset{}, top{}, bottom{}; };
-// What a slanted end keeps clear of, from the settings: the first button's plate, its corner radius already clamped
+// What an end keeps clear of, from the settings: the first button's plate, its corner radius already clamped
 // to half the button's width, and the last tray item's highlight, and the icons every end with one keeps kIconGap
 // from: Start's and the last visible tray item's, inset from the hull edges, and the last button's and the first tray
 // item's, each inset from its bar's edge, kDockPadding from its content, to its side facing the other bar.
@@ -4640,35 +4643,36 @@ struct DockContent {
     std::optional<IconBox> buttonIcon{}, trayIcon{}, lastButtonIcon{}, firstTrayIcon{};
 };
 
-// Slanted ends: one rounded polygon per bar. Every wall leans out by k = tan(slant) per DIP of depth, Separate's
-// facing walls toward each other. Every convex fillet rounds at one radius and every concave one at another: Edge
-// arc's far corner and flare as an S (a facing wall's flare with Arc the inner edges), an Island's far corner and toe
-// (both convex), Edge's far corner. The convex one is the corner radius as far as every end allows it, the concave
-// one Concave radius up to the room the convex one leaves, the same in both layouts, and a straight run at the slant
-// takes the rest of each. Smaller tray's step keeps the convex radius and gives its concave fillet what room is left
-// in it. Each wall then moves in or out until it leaves kIconGap beside its icon, or without one until it is
-// kSlantClearance outside its content's plate. Separate's bars stand where their facing ends come barGap apart at
-// their nearest. Smaller tray's step becomes an S at the same slant, moved toward the buttons until it leaves kIconGap
-// beside the last button's icon or comes kSlantClearance from its plate.
-DockOutline SlantedOutline(DockStyle const& style, double trayWidth, double radius, double band, bool atTop,
-                           DockContent const& content, double square) {
+// One rounded polygon per bar. Every wall leans out by k = tan(slant) per DIP of depth, upright at a Curve angle of 90,
+// Separate's facing walls toward each other. Edge arc's walls end in an S onto the screen edge, a convex corner and a
+// concave flare tangent where they meet, and Smaller tray's step is an S of the same kind; every S's arcs take one
+// radius, the shorter bar's. The corner radius rounds what is no S: an Island's far corner and toe, Edge's far
+// corner. Each wall then moves in or out until it leaves kIconGap beside its icon, or without one until it is
+// kSlantClearance outside its content's plate; an upright wall that does not flare stays on its hull edge, so the
+// default dock is still the hull itself. Separate's bars stand where their facing ends come barGap apart at their
+// nearest. The step moves toward the buttons until it leaves kIconGap beside the last button's icon or comes
+// kSlantClearance from its plate.
+// `square`, when a distance, runs the tray's outer end square that far past the hull's right edge, past the screen's
+// side: where the dock doesn't fit its curve (FitDock).
+DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius, double band, bool atTop,
+                        DockContent const& content, double square = NAN) {
     double k = std::tan(style.slant * 3.14159265358979323846 / 180), h = std::sqrt(1 + k * k), tau = h - k;
     double bleed = DockBleed(style.shape, radius), drop = TrayDrop(style, band);
     bool arc = style.shape == DockShape::EdgeArc;
     DockOutline outline{.radius = static_cast<float>(radius), .atTop = atTop};
-    // A leaning wall of `run` is run * h long. Its far corner takes radius * tau of it, an Island's toe radius / tau
-    // more and Edge arc's flare its radius * tau, and a dropped wall's far corner rounds at most at half its band. The
-    // convex radius is the corner radius as far as each end allows it alone, and the concave one Concave radius up to
-    // the room the convex one leaves on each Edge arc wall, so each slider moves only its own curves. Both layouts have
-    // the same walls, so switching them changes no radius. Unified's step answers to itself below.
-    double rounding = radius, concave = style.concave;
+    // An S of height H is H h long and both its arcs' tangents take R tau of that, so the one radius that fills it,
+    // leaving no straight run, is R = H h / (2 tau), which is H / (2 (1 - cos angle)) at the Curve angle. Every S takes
+    // the tray band's, the shorter bar's, so both bars curve alike: a taller wall runs straight at the Curve angle
+    // between its two arcs. Nothing else sets it.
+    double sRadius = (band - drop) * h / (2 * tau);
+    // A leaning wall of `run` is run * h long, and a lone convex fillet there takes radius * tau of it, an Island's toe
+    // radius / tau more; a dropped wall's far corner rounds at most at half its band. The corners that are no S take
+    // the corner radius as far as every wall allows it, the same in both layouts.
+    double rounding = radius;
     for (double run : {band, band - drop}) {
         rounding = std::min(rounding, run * h / (style.shape == DockShape::Island ? tau + 1 / tau : tau));
         if (run < band) rounding = std::min(rounding, run / 2);
     }
-    if (arc)
-        for (double run : {band, band - drop}) concave = std::min(concave, run * h / tau - rounding);
-    concave = std::max(0.0, concave);
     // A content plate, inset from the hull edge it hangs off and unbounded away from it, by depth. An icon's plate counts
     // only the wall beside it: with Smaller tray the far fillet sits just above the last tray icon, and measuring from it
     // would hold the wall far out.
@@ -4704,16 +4708,19 @@ DockOutline SlantedOutline(DockStyle const& style, double trayWidth, double radi
         double run = band - wall.drop, foot = wall.x + wall.outward * run * k;
         // Upright and sharp: its corners lie past the screen's side.
         if (wall.role == Role::Square) return DockPolygon{at(wall.x, wall.drop, 0), at(wall.x, band + bleed, 0)};
-        DockPolygon list{at(wall.x, wall.drop, rounding)};
+        // A flared wall's far corner and its flare are its S's two arcs.
+        double curve = wall.flared ? sRadius : rounding;
+        DockPolygon list{at(wall.x, wall.drop, curve)};
         if (wall.flared) {
             // The concave flare turns from the wall onto the screen edge and meets it at the tip.
-            double flare = concave, tip = foot + wall.outward * flare * tau;
-            list.insert(list.end(), {at(foot, band, flare), at(tip, band, 0), at(tip, band + bleed, 0)});
+            double tip = foot + wall.outward * curve * tau;
+            list.insert(list.end(), {at(foot, band, curve), at(tip, band, 0), at(tip, band + bleed, 0)});
         } else if (style.shape == DockShape::Island) {
             list.push_back(at(foot, band, rounding));
         } else {
-            // Sharp past the screen edge: a leaning wall's rounded corner there would start above it.
-            list.push_back(at(foot + wall.outward * bleed * k, band + bleed, 0));
+            // Past the screen edge. A leaning wall's rounded corner there would start above it, so only an upright
+            // wall rounds, which keeps Edge's bleed box a rounded rect.
+            list.push_back(at(foot + wall.outward * bleed * k, band + bleed, k > 0 ? 0 : rounding));
         }
         return list;
     };
@@ -4797,6 +4804,9 @@ DockOutline SlantedOutline(DockStyle const& style, double trayWidth, double radi
         }
         auto moveIn = [&](Wall& wall, size_t first, size_t count) {
             if (wall.role == Role::Square) return;
+            // An upright wall that does not flare is a straight line on its hull edge with no curve to keep clear, and
+            // moving it in would cost the hull and bleed-box fast paths their shapes.
+            if (k == 0 && !wall.flared) return;
             double in = wall.icon ? room(polygon, first, count, wall.outward, *wall.icon, kIconGap, true) : INFINITY;
             // Nothing of the wall beside the icon, or no icon, leaves it on its plate.
             if (!std::isfinite(in)) in = room(polygon, first, count, wall.outward, wall.plate, kSlantClearance);
@@ -4828,12 +4838,11 @@ DockOutline SlantedOutline(DockStyle const& style, double trayWidth, double radi
         // gap after the last button, where each bar spans from its content's edge to its facing end's nearest point
         // and barGap parts the two.
         double trayBar = trayWidth + 2 * kDockPadding, provisional = -(trayBar + style.barGap);
-        bool facingFlared = arc && style.innerArcs;
         Plate lastButtonPlate = plate(kDockPadding - provisional, buttonInsets, content.buttonRadius),
               firstTrayPlate = plate(kDockPadding - trayBar, trayInsets, content.trayRadius);
-        auto buttonBar = place(start, {HullEdge::Right, provisional, 1, 0, facingFlared, Role::Facing, lastButtonPlate,
+        auto buttonBar = place(start, {HullEdge::Right, provisional, 1, 0, arc, Role::Facing, lastButtonPlate,
                                        iconFrom(content.lastButtonIcon, -provisional)}, {});
-        auto trayBarPlaced = place({HullEdge::Right, -trayBar, -1, drop, facingFlared, Role::Facing, firstTrayPlate,
+        auto trayBarPlaced = place({HullEdge::Right, -trayBar, -1, drop, arc, Role::Facing, firstTrayPlate,
                                     iconFrom(content.firstTrayIcon, -trayBar)},
                                    trayEnd, {});
         double movedIn = provisional - buttonBar.right.x;
@@ -4847,94 +4856,25 @@ DockOutline SlantedOutline(DockStyle const& style, double trayWidth, double radi
     } else {
         DockPolygon ramp;
         if (drop > 0) {
-            // A convex fillet of rho and a concave one of foot, rho * tau and foot * tau of the ramp's drop * h. The step
-            // keeps the convex radius as far as the ramp holds it, and its concave fillet takes the rest up to Concave
-            // radius itself, not the ends' concave: a short step rounds no end tighter, and short ends don't tighten the
-            // step. The S starts at the tray content's edge, and bar moves it toward the buttons.
-            double stepRoom = drop * h / tau, rho = std::min(rounding, stepRoom), foot = std::min(style.concave, stepRoom - rho);
-            double upper = -(kDockPadding + trayWidth) + rho * tau;
-            ramp = {{{HullEdge::Right, static_cast<float>(upper)}, 0, static_cast<float>(rho)},
-                    {{HullEdge::Right, static_cast<float>(upper + drop * k)}, static_cast<float>(drop),
-                     static_cast<float>(foot)}};
+            // The step is a convex fillet and a concave one at the S radius. A drop at least the tray band leans at the
+            // Curve angle with a straight run between them; a shorter one leans at the shallower phi whose two arcs
+            // span the drop, 2 R (1 - cos phi). It starts at the tray content's edge, and place moves it toward the
+            // buttons.
+            double stepK = k, stepTau = tau;
+            if (drop < band - drop) {
+                double phi = std::acos(1 - drop / (2 * sRadius));
+                stepK = 1 / std::tan(phi), stepTau = std::tan(phi / 2);
+            }
+            double upper = -(kDockPadding + trayWidth) + sRadius * stepTau;
+            ramp = {{{HullEdge::Right, static_cast<float>(upper)}, 0, static_cast<float>(sRadius)},
+                    {{HullEdge::Right, static_cast<float>(upper + drop * stepK)}, static_cast<float>(drop),
+                     static_cast<float>(sRadius)}};
         }
         auto dock = place(start, trayEnd, ramp);
         outline.reach = dock.right.x + dock.rightReach;
-        outline.polygons.push_back(build(dock.left, dock.right, dock.ramp));
-    }
-    return outline;
-}
-
-// `square`, when a distance, runs the tray's outer end square that far past the hull's right edge, past the screen's
-// side: where the dock doesn't fit its curve (FitDock).
-DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius, double band, bool atTop,
-                        DockContent const& content, double square = NAN) {
-    if (style.slant > 0) return SlantedOutline(style, trayWidth, radius, band, atTop, content, square);
-    auto r = static_cast<float>(radius);
-    auto drop = static_cast<float>(TrayDrop(style, band));
-    // Corners at `edge` sit on the screen edge, at `past` beyond it by Edge's bleed.
-    auto edge = static_cast<float>(band), past = static_cast<float>(band + DockBleed(style.shape, radius));
-    bool arc = style.shape == DockShape::EdgeArc;
-    // A facing flare is the outer flares' arc.
-    float outer = arc ? r : 0, facing = arc && style.innerArcs ? r : 0;
-    // A dropped wall rounds at the shorter band's radius, so its flare may not exceed that either.
-    auto trayFlare = [&](float flare) { return drop > 0 ? std::min(flare, static_cast<float>(band - drop) / 2) : flare; };
-    // One rounded box from `left` to `right`, its far side each drop in from the hull's at that wall. Clockwise for a
-    // bottom taskbar: the far-left corner, between a shallower left and a deeper right the S, the far-right corner,
-    // then each wall's foot: a concave flare of that radius turning onto the screen edge with its tip past it, or the
-    // wall's corner past the edge.
-    struct Box { Anchor left{HullEdge::Left, 0}, right{HullEdge::Right, 0}; float dropLeft{}, dropRight{}, flareLeft{}, flareRight{}; };
-    auto corners = [&](Box const& box) {
-        auto at = [](Anchor anchor, float dx) { return Anchor{anchor.edge, anchor.offset + dx}; };
-        auto wallRadius = [&](float wallDrop) { return wallDrop > 0 ? std::min(r, (edge - wallDrop) / 2) : r; };
-        float rl = wallRadius(box.dropLeft), rr = wallRadius(box.dropRight);
-        DockPolygon polygon{{box.left, box.dropLeft, rl}};
-        if (box.dropRight > box.dropLeft) {
-            // The S is centred in the gap between the last button and the tray content: a convex arc of rho turns off
-            // the shallow far side and a concave one of the same radius lands flat d deeper, the two sharing a tangent
-            // at the centre. Its corners are where that tangent meets each height, each filleted at rho.
-            Anchor step{HullEdge::Right, -static_cast<float>(kDockPadding + trayWidth + kGap / 2)};
-            float d = box.dropRight - box.dropLeft, rho = std::max(rl, d / 2);
-            float run = std::sqrt(4 * rho * d - d * d) / 2, half = d / (2 * run) * (rho - d / 2);
-            polygon.push_back({at(step, -half), box.dropLeft, rho});
-            polygon.push_back({at(step, half), box.dropRight, rho});
-        }
-        polygon.push_back({box.right, box.dropRight, rr});
-        if (box.flareRight > 0)
-            polygon.insert(polygon.end(), {{box.right, edge, box.flareRight}, {at(box.right, box.flareRight), edge, 0},
-                                           {at(box.right, box.flareRight), past, 0}});
-        else polygon.push_back({box.right, past, rr});
-        if (box.flareLeft > 0)
-            polygon.insert(polygon.end(), {{at(box.left, -box.flareLeft), past, 0}, {at(box.left, -box.flareLeft), edge, 0},
-                                           {box.left, edge, box.flareLeft}});
-        else polygon.push_back({box.left, past, rl});
-        return polygon;
-    };
-    DockOutline outline{.radius = r, .atTop = atTop};
-    // The tray's outer end reaches its flare past the hull's right edge, or runs square past the screen's side, its
-    // rounded corners off screen.
-    Box dock{.flareLeft = outer, .flareRight = trayFlare(outer)};
-    outline.reach = dock.flareRight;
-    if (std::isfinite(square)) {
-        dock.right = {HullEdge::Right, static_cast<float>(square)};
-        dock.flareRight = 0;
-        outline.reach = square;
-    }
-    if (style.layout == DockLayout::Separate) {
-        // The tray bar wraps the tray content in the dock padding. The button bar ends where its facing flare's tip,
-        // the bars' nearest point, comes barGap short of the tray bar's.
-        auto trayBar = static_cast<float>(trayWidth + 2 * kDockPadding);
-        outline.gap = style.barGap + 2 * kDockPadding + facing + trayFlare(facing);
-        Box buttons{.right = {HullEdge::Right, -static_cast<float>(trayWidth + outline.gap)}, .flareLeft = outer, .flareRight = facing};
-        dock.left = {HullEdge::Right, -trayBar};
-        dock.flareLeft = trayFlare(facing);
-        dock.dropLeft = dock.dropRight = drop;
-        outline.polygons = {corners(buttons), corners(dock)};
-    } else if (drop > 0) {
-        dock.dropRight = drop;
-        outline.polygons = {corners(dock)};
-    } else if (style.shape != DockShape::Island || std::isfinite(square)) {
-        // Unified Island's box is the hull itself: nothing to draw or pack beyond it.
-        outline.polygons = {corners(dock)};
+        // Unified Island's upright box is the hull itself: nothing to draw or pack beyond it.
+        if (drop > 0 || k > 0 || style.shape != DockShape::Island || std::isfinite(square))
+            outline.polygons.push_back(build(dock.left, dock.right, dock.ramp));
     }
     return outline;
 }
@@ -6437,7 +6377,8 @@ float dockOutlineDistance(float2 pixel, bool optical) {
             // The box's own walls soften: the runs along its shallow and deep sides and the ones across it. A step's
             // or a flare's run and every fillet stay exact.
             bool side = abs(a.y - shallow) < 0.01 || abs(a.y - deep) < 0.01;
-            if (abs(run.x) < abs(run.y)) across = softMin(across, wall, 2 * softness);
+            // A wall across the box reaches the screen edge; a step's run stops at the drop.
+            if (abs(run.x) < abs(run.y) && max(v.y, previous.y) > 2 * halfSize.y - 0.01) across = softMin(across, wall, 2 * softness);
             else if (side && abs(run.y) < 0.01) along = softMin(along, wall, 2 * softness);
             else exact = min(exact, wall);
             if (crossesRight(previous, v, q)) inside = !inside;
@@ -9780,20 +9721,28 @@ void ApplyPreviewMetrics(SettingsEditor& editor, TaskbarPreviewMetrics const& me
     }
     if (metrics.frameMeasured) label += L"  ·  " + number(scale * 100) + L"%";
     preview.measurement.Text(label);
-    UpdateTrayReductionMaximum(editor, editor.savedValues);
+    UpdateSliderMaxima(editor, editor.savedValues, EditorPageValues(editor, 0));
     UpdateEditorPreview(editor);
 }
 
-// The slider reaches what this taskbar's band leaves the tray, and never drops below the saved value: a shorter
-// taskbar clamps that at runtime, and the editor must not rewrite it.
-void UpdateTrayReductionMaximum(SettingsEditor& editor, settingsjson::JsonObject const& saved) {
-    constexpr size_t row = FieldIndex(L"trayReduction");
-    auto const& field = kSettingFields[row];
-    double fit = std::floor(editor.preview.metrics.dockHeight - kMinTrayBand);
-    // A lower maximum coerces the slider, which is not an edit: the number beside it stays, and that is what saves.
+// Two sliders end at what this taskbar's band can draw, and never below the saved value: a shorter taskbar clamps that
+// at runtime, and the editor must not rewrite it. Tray height reduction ends where the tray band keeps kMinTrayBand;
+// the dock corner radius at half the band, or half the tray's with Smaller tray, as far as MakeOutline rounds a corner.
+// `page` is the values being edited, for the drop.
+void UpdateSliderMaxima(SettingsEditor& editor, settingsjson::JsonObject const& saved,
+                        settingsjson::JsonObject const& page) {
+    double band = editor.preview.metrics.dockHeight;
+    std::pair<size_t, double> const rows[]{
+        {FieldIndex(L"trayReduction"), std::floor(band - kMinTrayBand)},
+        {FieldIndex(L"cornerRadius"), std::floor((band - TrayDrop(ReadDockStyle(page), band)) / 2)}};
+    // A lower maximum coerces the slider, which is not an edit: the number beside it stays, and that is what saves. The
+    // slider keeps the value it was asked for and shows it again as far as a wider range allows, so nothing here moves it.
     bool syncing = std::exchange(editor.syncing, true);
-    editor.controls[row].slider.Maximum(std::clamp(std::max<double>(LocalInt(saved, field.key), fit),
-                                                   double(field.minimum), double(field.maximum)));
+    for (auto [row, fit] : rows) {
+        auto const& field = kSettingFields[row];
+        editor.controls[row].slider.Maximum(std::clamp(std::max<double>(LocalInt(saved, field.key), fit),
+                                                       double(field.minimum), double(field.maximum)));
+    }
     editor.syncing = syncing;
 }
 
@@ -13310,7 +13259,7 @@ IconBox PlaceIcon(Measurements const& m, DockInsets band, double inset, double t
     return m.atTop ? IconBox{inset, farSide - bottom, farSide - top} : IconBox{inset, top - farSide, bottom - farSide};
 }
 
-// The icons the slanted ends keep clear of: Start's and the last visible tray item's as insets from the hull edges, and
+// The icons the dock's curves keep clear of: Start's and the last visible tray item's as insets from the hull edges, and
 // the last button's and the first tray item's from their bars' edges, for the facing ends and the step. Each is read in the
 // element our Translation moves, the repeater or the tray, where that Translation doesn't show: TransformToVisual
 // includes it once it is installed and ActualOffset doesn't. x is taken from the buttons' and the tray's own edges,
@@ -13429,11 +13378,14 @@ void Refresh(Root& root) {
                         g_trayHighlightPadding, g_trayHighlightRadius};
     double band = background.ActualHeight() - DockInsetSum(background.ActualHeight());
     double radius = EffectiveDockRadius(host, band);
-    // The icons the slanted ends keep clear of, read before the dock is placed once the taskbar is known, as every refresh
-    // after the first: Separate's facing ones set how far the tray sits from the buttons. The first reads none, so its
-    // gap and outline agree.
+    // The icons the dock's curves keep clear of, read before the dock is placed once the taskbar is known, as every
+    // refresh after the first: Separate's facing ones set how far the tray sits from the buttons. The first reads none,
+    // so its gap and outline agree. Only an outline that moves a wall asks for them: a leaning one, Edge arc's flares
+    // at any angle, or Unified's step.
     std::wstring icons;
-    if (g_dockStyle.slant > 0 && root.taskbar && band > 0) {
+    bool curved = g_dockStyle.slant > 0 || g_dockStyle.shape == DockShape::EdgeArc ||
+                  (g_dockStyle.layout == DockLayout::Unified && TrayDrop(g_dockStyle, band) > 0);
+    if (curved && root.taskbar && band > 0) {
         Measurements early{.host = host, .trayWidth = trayWidth, .dockHeight = background.ActualHeight(),
                            .insets = GetDockInsets(root.taskbar, background.ActualHeight()), .atTop = TaskbarAtTop(root.taskbar)};
         early.trayInsets = TrayInsets(early.insets, early.atTop, TrayDrop(g_dockStyle, band));
