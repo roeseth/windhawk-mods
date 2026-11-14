@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.4.12
+// @version         0.4.13
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -191,7 +191,7 @@ for panels), with antialiased coverage. The XAML host blends edge coverage
 against the raw desktop backdrop, and the opaque body stays custom-rendered.
 Maximized windows keep square corners.
 Settings UI glass also exposes refraction models, surface profiles, Snell thickness
-and refractive index, magnification, distortion, chromatic aberration, lighting,
+and refractive index, magnification, distortion, chromatic aberration, lighting,    
 Fresnel reflection, brightness, saturation, and panel opacity. These controls affect
 the floating panels and the glass controls independently of the taskbar.
 This is the mod's only settings file; Windhawk has no separate customization
@@ -217,24 +217,19 @@ Invalid numbers and colors show an inline explanation while the preview keeps
 the last valid value. The window adapts to Windows text size, using a shorter
 preview above wider controls when space or larger text requires it.
 
-Ordinary app-button and tray highlights retain Windows' native colors, brush
-transparency and hover/attention animations. The mod does not dim app fills.
-When **Give each button its own liquid layer** is enabled, accepted app lenses
-replace the native fill; attention lenses use the alert tint.
+**Elevated highlights**, on by default, draws app-button and tray plates the way
+Tray Agenda does: a flat fill under a 1-DIP border that fades from top to
+bottom, in dark and light colors, on every dock theme. The fill replaces
+Windows' hover and active fills and steps up while hovered and pressed; the
+app-button outline is hidden. Attention fills, click targets and Windows'
+animations stay native. With it off, highlights keep Windows' native colors,
+brush transparency and animations.
 
-**Button border** controls app-button outlines. With a liquid lens, the mod
-draws its matching rim; otherwise Windows supplies the outline.
-
-**Button corner radius** and **Button vertical padding** also apply when separate
-button glass is off, including grouped-window backgrounds. **Tray icons → Tray
-highlights** has a separate shared padding and radius for all tray icons. These
-geometry controls preserve icon layout and native button hit targets. High
-contrast retains native fills.
-
-Under the Liquid glass theme each task button can also become its own piece of
-liquid glass inside the dock, carrying the same edge displacement, chromatic split,
-specular and fresnel as the dock itself. It is the same shader pass, not a second
-capture. Tray items share the dock lens.
+**Button corner radius** and **Button vertical padding** shape every app-button
+plate, including grouped-window backgrounds. **Tray icons → Tray highlights** has
+a separate shared padding and radius for all tray icons. These geometry controls
+preserve icon layout and native button hit targets. High contrast keeps every
+native plate and turns Elevated highlights off.
 
 Liquid glass includes the reference site's Regular, Frosted, and Dark presets.
 Regular is the reference defaults with no backdrop blur; Frosted adds it, and
@@ -265,11 +260,11 @@ can be combined with any model. **Corner boost** strengthens the corners;
 
 **Lighting** offers Original, Rich specular, or Directional rim. The directional
 rim has angle, opacity, and color-saturation controls. Finish controls include
-overall saturation and cool glass tint. These effects also apply to enabled
-button lenses. **Shadow** controls the dock's opacity, softness, and vertical
-offset; its mask follows the native dock animation and cannot extend beyond the
-taskbar's window area. The original optical model remains the default, with the
-new tint, saturation adjustment, distortion, magnification, and shadow disabled.
+overall saturation and cool glass tint. **Shadow** controls the dock's opacity,
+softness, and vertical offset; its mask follows the native dock animation and
+cannot extend beyond the taskbar's window area. The original optical model
+remains the default, with the new tint, saturation adjustment, distortion,
+magnification, and shadow disabled.
 
 **Highlight width** and **Highlight softness** shape the edge light independently
 of refraction. Width 0 retains automatic sizing. **Polished edge** controls sharp
@@ -287,8 +282,7 @@ targets in place. These controls are also available independently under
 The **Taskbar height and icon size** mod is detected automatically. When using
 it, set that mod's taskbar height to:
 `normal height + edge distance - 4`, or `normal height - 4` with the Edge shape.
-Native task and tray hover plates fit the dock without changing button
-layout.
+Task and tray hover plates fit the dock without changing button layout.
 
 If native controls do not fit, the visual tree is unsupported, taskbar
 ownership changes, or more than 64 task buttons are realized, that taskbar stays
@@ -478,8 +472,7 @@ double g_buttonCornerRadius{12};
 double g_buttonVerticalPadding{4};
 double g_trayHighlightPadding{8},g_trayHighlightRadius{12};
 double g_dockEdgeDistance{4};
-bool g_keepButtonRim{true};
-bool g_buttonLiquidLayer{};
+bool g_buttonElevation{true};
 bool g_grayscaleTrayIcons{};
 struct TrayIconFiles {
     std::wstring light, dark;
@@ -750,9 +743,9 @@ constexpr SettingField kSettingFields[]{
         .Help(L"Space above and below each button background. Icons and click targets keep their native size."),
     SettingField{L"edgeDistance", L"Distance from screen edge (DIP)", SettingKind::Number, 0, 4, 0, 100}
         .Needs(L"shape", L"island"),  // Edge and Edge arc sit on the screen edge.
-    SettingField{L"button.border", L"Show button borders", SettingKind::Toggle, 0, 1}.Opens(L"Buttons"),
-    SettingField{L"button.liquidLayer", L"Give each button its own liquid layer", SettingKind::Toggle, 0}
-        .Needs(L"theme", L"liquid"),
+    SettingField{L"button.elevation", L"Elevated highlights", SettingKind::Toggle, 0, 1}.Opens(L"Buttons")
+        .Help(L"App buttons and tray items get a flat fill under a 1-DIP border that fades from top to bottom while hovered, "
+              L"pressed or in the foreground, in place of Windows' plates. Works with every dock theme; off in high contrast."),
     SettingField{L"tray.highlightPadding", L"Highlight vertical padding (DIP)", SettingKind::Number, 2, 8, 0, 100}
         .Opens(L"Tray highlights"),
     {L"tray.highlightRadius", L"Highlight corner radius (DIP)", SettingKind::Number, 2, 12, 0, 100},
@@ -4567,15 +4560,24 @@ DockInsets TrayInsets(DockInsets insets, bool taskbarAtTop, double drop) {
     return taskbarAtTop ? DockInsets{insets.top, insets.bottom + drop} : DockInsets{insets.top + drop, insets.bottom};
 }
 
-float ButtonFillOpacity(bool glass, bool highContrast=false) {
-    return glass && !highContrast ? 0 : 1;
-}
-
 constexpr winrt::Windows::UI::Color kButtonAttentionTint{255,232,72,68};
 
-bool ButtonGlassEnabled(DockTheme theme, bool layer) {
-    return theme==DockTheme::Liquid && layer;
+// Tray Agenda's elevated highlight (tray-agenda.wh.cpp 4110-4116): a flat white fill under a 1-DIP border that fades
+// from top to bottom. Its hover alpha is our rest step; hover and pressed add the same offsets in both themes.
+constexpr uint8_t kElevationFillAlpha[2][3]{{0x99,0xA2,0xAC},{0x0F,0x18,0x22}};  // [dark][rest,hover,pressed]
+constexpr winrt::Windows::UI::Color kElevationBorder[2][2]{{{0x08,0,0,0},{0x10,0,0,0}},{{0x28,255,255,255},{0x0A,255,255,255}}};  // [dark][top,bottom]
+constexpr std::chrono::milliseconds kElevationFade{83};  // Tray Agenda's fill transition (tray-agenda.wh.cpp 4193).
+
+// What a button's visual state groups say about it. Pressed counts as hovered, so a plate holds through a click.
+struct ButtonStates { bool hovered{}, pressed{}, active{}, attention{}; };
+
+// The elevated fill for a state; transparent while the button requests attention, where the native alert fill wins.
+winrt::Windows::UI::Color ElevationFill(bool dark, ButtonStates const& states) {
+    return {states.attention ? uint8_t(0) : kElevationFillAlpha[dark][states.pressed ? 2 : states.hovered ? 1 : 0],255,255,255};
 }
+
+// Whether the elevated plate shows at all: hovered, pressed, the foreground window's, or our border over the alert fill.
+bool ElevationShown(ButtonStates const& states) { return states.hovered || states.active || states.attention; }
 
 bool ButtonLensFits(double width,double height) { return width>2 && height>2; }
 
@@ -5980,7 +5982,9 @@ struct Root {
         Thickness appliedMargin{};
         double appliedHeight{};
         bool layoutOwned{};
-        ShapeVisual rim{nullptr};
+        ShapeVisual rim{nullptr};  // Our elevated highlight, a child visual of the plate.
+        CompositionRoundedRectangleGeometry rimGeometry{nullptr};
+        CompositionColorBrush rimFill{nullptr};
         ElementTheme rimTheme{};
         bool rimThemeReady{};
         Visual visual{nullptr};
@@ -8929,8 +8933,9 @@ uint32_t StoreLens(LiquidRenderer::LensConstants& lens, float4 nativeRect, float
     return index;
 }
 
-// Both callers supply measured/synthetic device-pixel rectangles. Appearance
-// decisions happen before packing; this function never changes a XAML element.
+// No caller until the hover lens (Phase 3): the live packing (AppendPlateLens) routes through here with measured
+// device-pixel rectangles; the preview packs no button lens. Appearance decisions happen before packing; this function
+// never changes a XAML element.
 uint32_t AppendButtonLens(LiquidRenderer::LensConstants& lens,
                           float4 nativeRect,float4 clipRect,float4 radii,float3 shape,
                           bool attention,double opacity) {
@@ -9845,18 +9850,25 @@ winrt::Windows::UI::Color PreviewHighlightColor(bool dark,bool highContrast) {
     return dark?winrt::Windows::UI::Color{32,255,255,255}:winrt::Windows::UI::Color{24,0,0,0};
 }
 
+// A sample's 1-DIP border, fading from top to bottom: the elevation border, or the native rim's model.
+Media::LinearGradientBrush PreviewRimBrush(std::array<winrt::Windows::UI::Color,2> const& colors) {
+    Media::LinearGradientBrush rim;rim.StartPoint({0,0});rim.EndPoint({0,1});
+    for(size_t stop=0;stop<2;++stop) {
+        Media::GradientStop value;value.Offset(double(stop));value.Color(colors[stop]);
+        rim.GradientStops().Append(value);
+    }
+    return rim;
+}
+
 // The sample owns its brushes outright. Runtime retains native bindings and
-// animations, but both use the same fill, border and glass participation rules.
-void ApplyPreviewButtonAppearance(SettingsEditor& editor,bool accepted) {
+// animations, but both use the same fill and border rules.
+void ApplyPreviewButtonAppearance(SettingsEditor& editor) {
     if(!editor.valid) return;
     auto& preview=editor.preview;
     bool contrast=HighContrastActive();
-    auto theme=contrast?DockTheme::Native:
-        DockTheme(editor.controls[FieldIndex(L"theme")].input.as<Controls::ComboBox>().SelectedIndex());
-    bool layer=editor.controls[FieldIndex(L"button.liquidLayer")].input.as<Controls::ToggleSwitch>().IsOn();
-    bool borders=contrast || editor.controls[FieldIndex(L"button.border")].input.as<Controls::ToggleSwitch>().IsOn();
     bool dark=editor.content.RequestedTheme()==ElementTheme::Dark;
-    auto colors=ButtonRimColors(dark);
+    bool elevated=!contrast && editor.controls[FieldIndex(L"button.elevation")].input.as<Controls::ToggleSwitch>().IsOn();
+    auto colors=elevated?std::array{kElevationBorder[dark][0],kElevationBorder[dark][1]}:ButtonRimColors(dark);
     if(contrast) {
         auto color=GetSysColor(COLOR_HIGHLIGHTTEXT);
         colors.fill({255,GetRValue(color),GetGValue(color),GetBValue(color)});
@@ -9864,29 +9876,19 @@ void ApplyPreviewButtonAppearance(SettingsEditor& editor,bool accepted) {
     for(size_t i=0;i<preview.buttons.size();++i) {
         auto button=preview.buttons[i];
         bool attention=i==3,visible=i==1 || attention;
-        bool glass=accepted && i>0 && ButtonLensFits(button.Width(),button.Height()) &&
-            ButtonGlassEnabled(theme,layer);
         if(button.Opacity()!=(visible?1.0:0.0)) button.Opacity(visible?1:0);
-        auto color=attention && !contrast?kButtonAttentionTint:PreviewHighlightColor(dark,contrast);
-        float opacity=ButtonFillOpacity(glass,contrast);
+        // The hovered sample takes the hover step; the attention sample keeps the alert fill under our border.
+        auto color=attention && !contrast?kButtonAttentionTint:
+            elevated?ElevationFill(dark,{.hovered=true}):PreviewHighlightColor(dark,contrast);
         auto brush=button.Background().try_as<Media::SolidColorBrush>();
-        if(!brush || brush.Color()!=color || brush.Opacity()!=opacity) {
-            brush=Media::SolidColorBrush(color);brush.Opacity(opacity);button.Background(brush);
-        }
+        if(!brush || brush.Color()!=color) button.Background(Media::SolidColorBrush(color));
         Thickness thickness{1,1,1,1};
         if(button.BorderThickness()!=thickness) button.BorderThickness(thickness);
         auto rim=button.BorderBrush().try_as<Media::LinearGradientBrush>();
         if(!rim || rim.GradientStops().Size()!=2 ||
            rim.GradientStops().GetAt(0).Color()!=colors[0] ||
-           rim.GradientStops().GetAt(1).Color()!=colors[1]) {
-            rim=Media::LinearGradientBrush();rim.StartPoint({0,0});rim.EndPoint({0,1});
-            for(size_t stop=0;stop<2;++stop) {
-                Media::GradientStop value;value.Offset(double(stop));value.Color(colors[stop]);
-                rim.GradientStops().Append(value);
-            }
-            button.BorderBrush(rim);
-        }
-        if(rim.Opacity()!=(borders?1.0:0.0)) rim.Opacity(borders?1:0);
+           rim.GradientStops().GetAt(1).Color()!=colors[1])
+            button.BorderBrush(PreviewRimBrush(colors));
     }
 }
 
@@ -9961,7 +9963,6 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
         auto buttonInsets=GetButtonInsets({0,0},dockHeight,buttonPadding);
         double padding=buttonInsets.top;
         double buttonHeight=float(dockHeight-buttonInsets.top-buttonInsets.bottom);
-        double buttonRadius=ButtonClipRadius(buttonWidth,buttonHeight,buttonCorner);
         Controls::Canvas::SetLeft(preview.material, left - flare);
         Controls::Canvas::SetTop(preview.material, y);
         preview.material.Height(dockHeight);
@@ -9988,7 +9989,12 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
         preview.trayHighlight.Width(28);
         preview.trayHighlight.Height(dockHeight-trayInsets.top-trayInsets.bottom);
         preview.trayHighlight.CornerRadius({highlightRadius,highlightRadius,highlightRadius,highlightRadius});
-        preview.trayHighlight.Background(Media::SolidColorBrush(PreviewHighlightColor(dark,highContrast)));
+        bool elevated=!highContrast && toggle(FieldIndex(L"button.elevation"));
+        preview.trayHighlight.Background(Media::SolidColorBrush(
+            elevated?ElevationFill(dark,{.hovered=true}):PreviewHighlightColor(dark,highContrast)));
+        preview.trayHighlight.BorderThickness(elevated?Thickness{1,1,1,1}:Thickness{});
+        if(elevated) preview.trayHighlight.BorderBrush(PreviewRimBrush({kElevationBorder[dark][0],kElevationBorder[dark][1]}));
+        else preview.trayHighlight.BorderBrush(nullptr);
         Controls::Canvas::SetLeft(preview.trayHighlight,trayLeft+trayOffsets[1]);
         Controls::Canvas::SetTop(preview.trayHighlight,y+trayInsets.top);
         for (size_t i = 0; i < preview.icons.size(); ++i) {
@@ -10034,20 +10040,6 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
                 preview.shadow.reset();
                 preview.shadowOutline = {};
             }
-            if(ButtonLensFits(buttonWidth,buttonHeight)) {
-                // Start is not a TaskListButton. Only the four app samples
-                // participate; every app lens follows the separate-layer option.
-                for(size_t i=1;i<preview.buttons.size();++i) {
-                    bool attention=i==3;
-                    if(!ButtonGlassEnabled(theme,toggle(FieldIndex(L"button.liquidLayer")))) continue;
-                    float x = static_cast<float>(left + firstButton + i * step + buttonWidth / 2);
-                    float centerY = static_cast<float>(y + dockHeight / 2);
-                    float4 rect{x,centerY,float(buttonWidth/2),float(buttonHeight/2)};
-                    float nativeRadius=float(buttonCorner),clipRadius=float(buttonRadius);
-                    AppendButtonLens(lens,rect,rect,{nativeRadius,nativeRadius,nativeRadius,nativeRadius},
-                        {1,clipRadius,clipRadius},attention,(i==1 || attention)?1:0);
-                }
-            }
             if (!preview.renderer->UpdateGeometry(
                     {0, 0, preview.width, preview.height}, preview.width, preview.height, lens))
                 throw winrt::hresult_error(E_FAIL);
@@ -10080,7 +10072,7 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
             materialVisual.Clip(nullptr);
         }
         Hosting::ElementCompositionPreview::SetElementChildVisual(preview.material, materialLine);
-        ApplyPreviewButtonAppearance(editor,liquid && !preview.unavailable);
+        ApplyPreviewButtonAppearance(editor);
 
         auto mode = highContrast ? FontColorMode::Default : static_cast<FontColorMode>(choice(FieldIndex(L"fontColor")));
         auto foreground = [&](size_t index) {
@@ -10137,7 +10129,7 @@ void CloseEditorPreview(SettingsEditor& editor) {
         preview.renderer.reset();
     }
     if (preview.liquidHost) preview.liquidHost.Visibility(Visibility::Collapsed);
-    ApplyPreviewButtonAppearance(editor,false);
+    ApplyPreviewButtonAppearance(editor);
     if(editor.valid && preview.material &&
        editor.controls[FieldIndex(L"theme")].input.as<Controls::ComboBox>().SelectedIndex()==int(DockTheme::Liquid))
         preview.material.Background(nullptr);
@@ -10916,11 +10908,22 @@ struct ButtonStateObserver {
             Attach(Media::VisualTreeHelper::GetChild(element,i).try_as<FrameworkElement>(),owner,depth-1);
     }
 
-    bool RequestingAttention() const {
-        return std::any_of(groups.begin(),groups.end(),[](auto const& group) {
+    // Every group's current state, read once. Active* and MultiWindowActive are the foreground window's plate and
+    // Checked* a tray item whose flyout is open: both hold the plate at rest. Inactive* spells its a in lowercase, so
+    // the case-sensitive search leaves it out.
+    ButtonStates Read() const {
+        ButtonStates result;
+        for (auto const& group : groups) {
             auto state=group.element.CurrentState();
-            return state && IsAttentionStateName(state.Name().c_str());
-        });
+            if (!state) continue;
+            auto name=state.Name();
+            std::wstring_view view=name;
+            result.pressed|=view.find(L"Pressed")!=view.npos;
+            result.hovered|=result.pressed || view.find(L"PointerOver")!=view.npos;
+            result.active|=view.find(L"Active")!=view.npos || view.find(L"Checked")!=view.npos;
+            result.attention|=IsAttentionStateName(view);
+        }
+        return result;
     }
 };
 
@@ -10933,7 +10936,7 @@ void ObserveButtonStates(Root::Source& source, FrameworkElement const& element) 
         states->Attach(element,source.identity);
         source.states=std::move(states);
     }
-    source.requestingAttention=g_theme==DockTheme::Liquid && source.states->RequestingAttention();
+    source.requestingAttention=g_theme==DockTheme::Liquid && source.states->Read().attention;
     source.stateRefreshPending=false;
 }
 
@@ -11409,15 +11412,25 @@ void ApplyPlateFill(Root::StatePlate& state, float factor, bool borders) {
         state.fill->borders=borders;
         state.fill->Refresh();
     }
-    state.fillHidden = factor == 0;
 }
 
-void ApplyPlateAppearance(Root::StatePlate& state, bool glass, bool highContrast, bool rim) {
-    if(state.trayHighlight) return; // Native tray brushes/animations are the highlight, not app chrome.
-    // Like tray highlights, ordinary app fills keep their native color/opacity.
-    // Only an explicit border switch or accepted liquid lens needs brush overrides.
-    if(highContrast || (!glass && rim)) RestorePlateFill(state);
-    else ApplyPlateFill(state,ButtonFillOpacity(glass),rim);
+// The observer of a plate's owner: the tray plate's own, else its app button's. Null for a plate no button owns.
+ButtonStateObserver const* PlateObserver(Root const& root, Root::StatePlate const& state) {
+    if (state.trayHighlight) return state.trayStates.get();
+    auto source=std::find_if(root.sources.begin(),root.sources.end(),
+        [&](auto const& value) { return value.identity==state.buttonOwner; });
+    return source!=root.sources.end() ? source->states.get() : nullptr;
+}
+
+// With Elevated highlights an observed app plate loses its native border for good; its native fill stays unless a
+// lens or our attached plate replaces it, and the alert fill always wins. A tray plate's one Border is the hover fill
+// itself, so it keeps every native brush unless ours stands in. High contrast keeps everything native.
+void ApplyPlateAppearance(Root const& root, Root::StatePlate& state, bool glass, bool highContrast, bool elevation) {
+    auto observer=elevation && !highContrast ? PlateObserver(root,state) : nullptr;
+    bool ours=observer && state.rim && !observer->Read().attention;
+    if(highContrast || !(glass || ours || (observer && !state.trayHighlight))) { RestorePlateFill(state); return; }
+    ApplyPlateFill(state, glass || ours ? 0.f : 1.f, false);
+    state.fillHidden=glass;
 }
 
 constexpr PlateProperty kPlateLayoutSlots[]{PlateProperty::Margin,PlateProperty::Height,PlateProperty::VerticalAlignment};
@@ -11511,6 +11524,8 @@ void RestoreStatePlate(Root::StatePlate& state) {
     state.originalLayout={nullptr,nullptr,nullptr};
     state.layoutBindings={nullptr,nullptr,nullptr};
     state.rim = nullptr;
+    state.rimGeometry = nullptr;
+    state.rimFill = nullptr;
     state.rimThemeReady = false;
     state.visual = nullptr;
     state.clip = nullptr;
@@ -11531,24 +11546,43 @@ void BlockStatePlate(Root::StatePlate& state) {
     state.blocked = true;
 }
 
-// Replicates the native rim, measured off a live taskbar.
-ShapeVisual ButtonRim(CompositionRoundedRectangleGeometry const& outline,
-                      bool dark) {
-    auto compositor = outline.Compositor();
-    auto visual = compositor.CreateShapeVisual();
-    visual.RelativeSizeAdjustment({1, 1});
-    auto colors=ButtonRimColors(dark);
+// Tray Agenda's elevated highlight: a flat fill under a 1-DIP gradient border, drawn by the compositor between the
+// native plate and its icon. The geometry follows the plate's size, inset half a DIP so the stroke lies inside it.
+// The fill's colour carries the rest, hover and pressed steps and the visual's opacity carries the hover, both over
+// Tray Agenda's 83 ms fill transition (its border snaps; ours fades with the fill). The first colour and opacity are
+// set before the fades attach, so a plate built for an already active or hovered button does not fade in.
+ShapeVisual ElevationPlate(Visual const& plateVisual, CompositionRoundedRectangleGeometry& geometry,
+                           CompositionColorBrush& fill, bool dark, ButtonStates const& states) {
+    auto compositor = plateVisual.Compositor();
+    geometry = compositor.CreateRoundedRectangleGeometry();
+    geometry.Offset({0.5f, 0.5f});
+    auto size = compositor.CreateExpressionAnimation(L"Vector2(Max(0, plate.Size.X - 1), Max(0, plate.Size.Y - 1))");
+    size.SetReferenceParameter(L"plate", plateVisual);
+    geometry.StartAnimation(L"Size", size);
     auto gradient = compositor.CreateLinearGradientBrush();
     gradient.StartPoint({0, 0});
     gradient.EndPoint({0, 1});
-    gradient.ColorStops().Append(compositor.CreateColorGradientStop(
-        0, colors[0]));
-    gradient.ColorStops().Append(compositor.CreateColorGradientStop(
-        1, colors[1]));
-    auto shape = compositor.CreateSpriteShape(outline);
+    gradient.ColorStops().Append(compositor.CreateColorGradientStop(0, kElevationBorder[dark][0]));
+    gradient.ColorStops().Append(compositor.CreateColorGradientStop(1, kElevationBorder[dark][1]));
+    auto fade = [&](auto animation, PCWSTR property) {
+        animation.InsertExpressionKeyFrame(1, L"this.FinalValue");
+        animation.Duration(kElevationFade);
+        animation.Target(property);
+        auto implicit = compositor.CreateImplicitAnimationCollection();
+        implicit.Insert(property, animation);
+        return implicit;
+    };
+    fill = compositor.CreateColorBrush(ElevationFill(dark, states));
+    fill.ImplicitAnimations(fade(compositor.CreateColorKeyFrameAnimation(), L"Color"));
+    auto shape = compositor.CreateSpriteShape(geometry);
+    shape.FillBrush(fill);
     shape.StrokeBrush(gradient);
-    shape.StrokeThickness(2);  // Outer half is clipped, leaving a 1-DIP rim.
+    shape.StrokeThickness(1);
+    auto visual = compositor.CreateShapeVisual();
+    visual.RelativeSizeAdjustment({1, 1});
     visual.Shapes().Append(shape);
+    visual.Opacity(ElevationShown(states) ? 1.f : 0.f);
+    visual.ImplicitAnimations(fade(compositor.CreateScalarKeyFrameAnimation(), L"Opacity"));
     return visual;
 }
 
@@ -11557,18 +11591,21 @@ ShapeVisual ButtonRim(CompositionRoundedRectangleGeometry const& outline,
 struct PlateLook {
     DockInsets band{};  // Within the dock's background.
     double corner{};
-    bool glass{};  // Under an accepted liquid lens: clipped to the band, and rimmed where `rim` says so.
-    bool rim{};
+    bool glass{};  // Under an accepted liquid lens: clipped to the band.
+    bool elevation{};  // Elevated highlights: our plate on the carrier, the native app-plate border hidden.
     bool highContrast{};
 };
 
 PlateLook ButtonPlateLook(DockInsets band, bool glassLayer) {
     bool highContrast=HighContrastActive();
-    return {band,g_buttonCornerRadius,glassLayer && !highContrast,g_keepButtonRim,highContrast};
+    return {band,g_buttonCornerRadius,glassLayer && !highContrast,g_buttonElevation && !highContrast,highContrast};
 }
 
-// Native tray brushes and animations are the highlight: no lens, no rim, no fill of ours.
-PlateLook TrayPlateLook(DockInsets band) { return {band,g_trayHighlightRadius}; }
+// Tray plates never take a lens; with Elevated highlights they carry our plate like app plates do.
+PlateLook TrayPlateLook(DockInsets band) {
+    bool highContrast=HighContrastActive();
+    return {band,g_trayHighlightRadius,false,g_buttonElevation && !highContrast,highContrast};
+}
 
 void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& look) {
     if (state.blocked || !state.element) return;
@@ -11615,9 +11652,39 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
         state.appliedCorners = {look.corner,look.corner,look.corner,look.corner};
         ApplyPlateProperty(state,PlateProperty::CornerRadius,winrt::box_value(state.appliedCorners),
                            plate.CornerRadius()!=state.appliedCorners);
-        // Keep native fills intact unless an accepted liquid lens replaces them.
-        // Border visibility follows its separate explicit control.
-        ApplyPlateAppearance(state,state.fillHidden,look.highContrast,look.rim);
+        // Elevated highlights: our plate on the carrier (a tray plate, or an observed app button's BackgroundElement),
+        // never on a child visual someone else holds. A theme flip recreates it in the other colours.
+        auto observer=look.elevation ? PlateObserver(root,state) : nullptr;
+        bool carrier=observer && (state.trayHighlight || plate.Name()==L"BackgroundElement");
+        if(state.rim && !carrier) {
+            if(Hosting::ElementCompositionPreview::GetElementChildVisual(plate)==state.rim)
+                Hosting::ElementCompositionPreview::SetElementChildVisual(plate,nullptr);
+            state.rim=nullptr; state.rimGeometry=nullptr; state.rimFill=nullptr; state.rimThemeReady=false;
+        }
+        if(carrier) {
+            ElementTheme theme=plate.ActualTheme();
+            auto states=observer->Read();
+            if(state.rim && state.rimThemeReady && state.rimTheme!=theme) {
+                bool held=Hosting::ElementCompositionPreview::GetElementChildVisual(plate)==state.rim;
+                if(held) Hosting::ElementCompositionPreview::SetElementChildVisual(plate,nullptr);
+                state.rim=nullptr; state.rimGeometry=nullptr; state.rimFill=nullptr; state.rimThemeReady=false;
+                if(!held) { BlockStatePlate(state); return; }  // Another owner replaced ours: never overwrite it.
+            }
+            if(!state.rim && !Hosting::ElementCompositionPreview::GetElementChildVisual(plate)) {
+                state.rim=ElevationPlate(Hosting::ElementCompositionPreview::GetElementVisual(plate),
+                                         state.rimGeometry,state.rimFill,theme==ElementTheme::Dark,states);
+                state.rimTheme=theme; state.rimThemeReady=true;
+                Hosting::ElementCompositionPreview::SetElementChildVisual(plate,state.rim);
+            }
+            if(state.rim) {
+                float r=float(std::max(0.0,ButtonClipRadius(plate.ActualWidth()-1,plate.ActualHeight()-1,look.corner)-0.5));
+                state.rimGeometry.CornerRadius({r,r});
+                state.rimFill.Color(ElevationFill(theme==ElementTheme::Dark,states));
+                state.rim.Opacity(ElevationShown(states) ? 1.f : 0.f);
+            }
+        }
+        // Native fills stay unless a lens or our plate replaces them; ApplyPlateAppearance has the border rule.
+        ApplyPlateAppearance(root,state,state.fillHidden,look.highContrast,look.elevation);
         // Size the background in its native layout slot. Its owner, icons,
         // horizontal margins and native transforms are untouched.
         auto transform=root.dock.background.TransformToVisual(parent);
@@ -11653,11 +11720,6 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
         ApplyPlateProperty(state,PlateProperty::Height,winrt::box_value(state.appliedHeight),plate.Height()!=state.appliedHeight);
         ApplyPlateProperty(state,PlateProperty::VerticalAlignment,winrt::box_value(VerticalAlignment::Top),
                            plate.VerticalAlignment()!=VerticalAlignment::Top);
-        if(state.rim && !look.rim) {
-            if(Hosting::ElementCompositionPreview::GetElementChildVisual(plate)==state.rim)
-                Hosting::ElementCompositionPreview::SetElementChildVisual(plate,nullptr);
-            state.rim=nullptr; state.rimThemeReady=false;
-        }
         if (!look.glass) return;
         if (!state.clip && plate.Clip()) return;
         if (state.clip) {
@@ -11691,36 +11753,6 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
             size.SetReferenceParameter(L"plate",state.visual);
             size.SetReferenceParameter(L"bounds",state.clipBounds);
             state.clipGeometry.StartAnimation(L"Size",size);
-        }
-        // Only the fill plate. BackgroundBorder carries the same native gradient on
-        // its own control, and a control holding both would otherwise get two
-        // stacked rims. Never take a child visual someone else is using.
-        ElementTheme rimTheme = plate.ActualTheme();
-        if (state.rim && state.rimThemeReady && state.rimTheme != rimTheme) {
-            if (Hosting::ElementCompositionPreview::GetElementChildVisual(plate) ==
-                state.rim) {
-                Hosting::ElementCompositionPreview::SetElementChildVisual(plate,
-                                                                           nullptr);
-                state.rim = nullptr;
-                state.rimThemeReady = false;
-            } else {
-                // Another owner replaced our child visual. Forget our visual,
-                // but never overwrite the external one on this plate.
-                state.rim = nullptr;
-                state.rimThemeReady = false;
-                BlockStatePlate(state);
-                return;
-            }
-        }
-        if (look.rim && !state.blocked && !state.rim &&
-            plate.Name() == L"BackgroundElement" &&
-            !Hosting::ElementCompositionPreview::GetElementChildVisual(plate)) {
-            state.rim = ButtonRim(state.clipGeometry,
-                                  rimTheme == ElementTheme::Dark);
-            state.rimTheme = rimTheme;
-            state.rimThemeReady = true;
-            Hosting::ElementCompositionPreview::SetElementChildVisual(
-                plate, state.rim);
         }
         float radius = static_cast<float>(ButtonClipRadius(rect.Width,rect.Height,look.corner));
         state.clipGeometry.Offset({rect.X, rect.Y});
@@ -11782,9 +11814,7 @@ void PrepareStatePlates(Root& root, FrameworkElement const& buttons,
         if(source!=root.sources.end() && source->included && !source->plate &&
            plate.Name()==L"BackgroundElement")
             source->plate=plate;
-        bool glassLayer=source!=root.sources.end() &&
-            ButtonGlassEnabled(g_theme,g_buttonLiquidLayer);
-        PrepareStatePlate(root, *state, ButtonPlateLook(buttonInsets, glassLayer));
+        PrepareStatePlate(root, *state, ButtonPlateLook(buttonInsets, false));
     }
 }
 
@@ -11813,7 +11843,10 @@ bool CommitButtonGlass(Root& root, ButtonGlassSources const& accepted={}) {
                 // native rounding/padding. Other plates still restore if one fails.
                 PrepareStatePlate(root,state,ButtonPlateLook(root.measurements.plateInsets(),false));
             }
-            if(state.element && !state.blocked) ApplyPlateAppearance(state,glass,highContrast,g_keepButtonRim);
+            // Glass is the one policy PrepareStatePlate has not applied; the other plates keep the look it gave them,
+            // without re-reading their visual states on every liquid frame.
+            if(glass && state.element && !state.blocked)
+                ApplyPlateAppearance(root,state,true,highContrast,g_buttonElevation && !highContrast);
         } catch (...) {
             complete=false;
             Wh_Log(L"[UWITEM] button appearance commit failed hr=%08X",winrt::to_hresult().value);
@@ -12798,94 +12831,73 @@ void PrepareForeground(Root& root, FrameworkElement const& buttons,
     }
 }
 
-ButtonGlassSources AddButtonLenses(Root const& root, LiquidRenderer::LensConstants& lens,
-                                   double scale) {
-    ButtonGlassSources accepted;
-    auto anchor = root.anchor.get();
-    auto anchorVisual = anchor ? Hosting::ElementCompositionPreview::GetElementVisual(anchor) : nullptr;
-    size_t dropped = 0;
-    for (auto const& source : root.sources) {
-        // included is the shared eligibility/lifecycle decision. Keep the
-        // explicit retirement guard so stale cached inclusion can never emit a
-        // lens while a source waits for parking or reuse.
-        if (!source.included || source.life == Root::Source::Life::Retired)
-            continue;
-        if (!ButtonGlassEnabled(g_theme,g_buttonLiquidLayer)) continue;
-        auto plate = source.plate;
-        if (!plate) continue;
-        if (lens.lensCount == kMaxButtonLenses) {
-            ++dropped;
-            continue;
+// One button's plate as a lens in the dock's coordinate space, tracked under its button by the renderer. No caller
+// until the hover lens (Phase 3) appends one for the hovered button; the caller then commits the plate as glass.
+bool AppendPlateLens(Root const& root, LiquidRenderer::LensConstants& lens, double scale,
+                     Root::Source const& source, Visual const& anchorVisual) {
+    auto plate = source.plate;
+    if (!plate || lens.lensCount == kMaxButtonLenses) return false;
+    auto owned = std::find_if(
+        root.statePlates.begin(), root.statePlates.end(),
+        [&](auto const& candidate) { return candidate.element == plate; });
+    if (owned == root.statePlates.end() || !owned->clipGeometry) return false;
+    // Border minima can exceed the styled height. Do not turn a one-DIP
+    // padded band into a larger glass lens using that minimum layout size.
+    if(owned->layoutOwned && !ButtonLensFits(plate.ActualWidth(),owned->appliedHeight)) return false;
+
+    // Express both the native Border and our inset clip in the dock's
+    // coordinate space. TransformToVisual carries native transforms;
+    // separate native and clip bounds retain the same inset shape.
+    auto transform = plate.TransformToVisual(root.dock.background);
+    auto nativeTopLeft = transform.TransformPoint({0, 0});
+    auto nativeBottomRight = transform.TransformPoint(
+        {static_cast<float>(plate.ActualWidth()),
+         static_cast<float>(plate.ActualHeight())});
+    auto offset = owned->clipGeometry.Offset();
+    auto extent = owned->clipGeometry.Size();
+    auto clipTopLeft = transform.TransformPoint({offset.x, offset.y});
+    auto clipBottomRight = transform.TransformPoint(
+        {offset.x + extent.x, offset.y + extent.y});
+    double nativeWidth = nativeBottomRight.X - nativeTopLeft.X;
+    double nativeHeight = nativeBottomRight.Y - nativeTopLeft.Y;
+    double clipWidth = clipBottomRight.X - clipTopLeft.X;
+    double clipHeight = clipBottomRight.Y - clipTopLeft.Y;
+    double xScale = nativeWidth / plate.ActualWidth();
+    double yScale = nativeHeight / plate.ActualHeight();
+    if (!std::isfinite(nativeTopLeft.X) ||
+        !std::isfinite(nativeTopLeft.Y) ||
+        !std::isfinite(clipTopLeft.X) ||
+        !std::isfinite(clipTopLeft.Y) ||
+        !std::isfinite(xScale) || !std::isfinite(yScale) ||
+        nativeWidth <= 2 || nativeHeight <= 2 ||
+        clipWidth <= 2 || clipHeight <= 2 || xScale <= 0 || yScale <= 0)
+        return false;
+
+    auto corners=plate.CornerRadius();
+    auto clipRadius=owned->clipGeometry.CornerRadius();
+    auto rect=[&](auto topLeft,double width,double height) {
+        return float4{float((topLeft.X+width/2)*scale),float((topLeft.Y+height/2)*scale),
+                      float(width*scale/2),float(height*scale/2)};
+    };
+    auto index=AppendButtonLens(lens,
+        rect(nativeTopLeft,nativeWidth,nativeHeight),rect(clipTopLeft,clipWidth,clipHeight),
+        {float(corners.TopLeft*xScale*scale),float(corners.TopRight*xScale*scale),
+         float(corners.BottomRight*xScale*scale),float(corners.BottomLeft*xScale*scale)},
+        {float(yScale/xScale),float(clipRadius.x*xScale*scale),float(clipRadius.y*yScale*scale)},
+        source.requestingAttention,plate.Opacity()*source.visual.Opacity());
+    if (root.dock.liquid && anchorVisual) {
+        auto button = source.element.get();
+        if (button) {
+            auto local = plate.TransformToVisual(button);
+            auto nativeLeft = local.TransformPoint({0,0});
+            auto nativeRight = local.TransformPoint({float(plate.ActualWidth()),float(plate.ActualHeight())});
+            auto clipLeft = local.TransformPoint({offset.x,offset.y});
+            auto clipRight = local.TransformPoint({offset.x+extent.x,offset.y+extent.y});
+            root.dock.liquid->TrackLens(index,source.visual,anchorVisual,plate,root.metrics,
+                (nativeLeft.X+nativeRight.X)/2,(clipLeft.X+clipRight.X)/2);
         }
-        auto owned = std::find_if(
-            root.statePlates.begin(), root.statePlates.end(),
-            [&](auto const& candidate) { return candidate.element == plate; });
-        if (owned == root.statePlates.end() || !owned->clipGeometry) continue;
-        // Border minima can exceed the styled height. Do not turn a one-DIP
-        // padded band into a larger glass lens using that minimum layout size.
-        if(owned->layoutOwned && !ButtonLensFits(plate.ActualWidth(),owned->appliedHeight)) continue;
-
-        // Express both the native Border and our inset clip in the dock's
-        // coordinate space. TransformToVisual carries native transforms;
-        // separate native and clip bounds retain the same inset shape.
-        auto transform = plate.TransformToVisual(root.dock.background);
-        auto nativeTopLeft = transform.TransformPoint({0, 0});
-        auto nativeBottomRight = transform.TransformPoint(
-            {static_cast<float>(plate.ActualWidth()),
-             static_cast<float>(plate.ActualHeight())});
-        auto offset = owned->clipGeometry.Offset();
-        auto extent = owned->clipGeometry.Size();
-        auto clipTopLeft = transform.TransformPoint({offset.x, offset.y});
-        auto clipBottomRight = transform.TransformPoint(
-            {offset.x + extent.x, offset.y + extent.y});
-        double nativeWidth = nativeBottomRight.X - nativeTopLeft.X;
-        double nativeHeight = nativeBottomRight.Y - nativeTopLeft.Y;
-        double clipWidth = clipBottomRight.X - clipTopLeft.X;
-        double clipHeight = clipBottomRight.Y - clipTopLeft.Y;
-        double xScale = nativeWidth / plate.ActualWidth();
-        double yScale = nativeHeight / plate.ActualHeight();
-        if (!std::isfinite(nativeTopLeft.X) ||
-            !std::isfinite(nativeTopLeft.Y) ||
-            !std::isfinite(clipTopLeft.X) ||
-            !std::isfinite(clipTopLeft.Y) ||
-            !std::isfinite(xScale) || !std::isfinite(yScale) ||
-            nativeWidth <= 2 || nativeHeight <= 2 ||
-            clipWidth <= 2 || clipHeight <= 2 || xScale <= 0 || yScale <= 0)
-            continue;
-
-        auto corners=plate.CornerRadius();
-        auto clipRadius=owned->clipGeometry.CornerRadius();
-        auto rect=[&](auto topLeft,double width,double height) {
-            return float4{float((topLeft.X+width/2)*scale),float((topLeft.Y+height/2)*scale),
-                          float(width*scale/2),float(height*scale/2)};
-        };
-        auto index=AppendButtonLens(lens,
-            rect(nativeTopLeft,nativeWidth,nativeHeight),rect(clipTopLeft,clipWidth,clipHeight),
-            {float(corners.TopLeft*xScale*scale),float(corners.TopRight*xScale*scale),
-             float(corners.BottomRight*xScale*scale),float(corners.BottomLeft*xScale*scale)},
-            {float(yScale/xScale),float(clipRadius.x*xScale*scale),float(clipRadius.y*yScale*scale)},
-            source.requestingAttention,plate.Opacity()*source.visual.Opacity());
-        if(accepted.empty()) accepted.reserve(std::min(root.sources.size(),kMaxButtonLenses));
-        accepted.emplace_back(plate,source.identity);
-        if (root.dock.liquid && anchorVisual) {
-            auto button = source.element.get();
-            if (button) {
-                auto local = plate.TransformToVisual(button);
-                auto nativeLeft = local.TransformPoint({0,0});
-                auto nativeRight = local.TransformPoint({float(plate.ActualWidth()),float(plate.ActualHeight())});
-                auto clipLeft = local.TransformPoint({offset.x,offset.y});
-                auto clipRight = local.TransformPoint({offset.x+extent.x,offset.y+extent.y});
-                root.dock.liquid->TrackLens(index,source.visual,anchorVisual,plate,root.metrics,
-                    (nativeLeft.X+nativeRight.X)/2,(clipLeft.X+clipRight.X)/2);
-            }
-        }
-
     }
-    if (dropped)
-        Wh_Log(L"[UWLIQUID] %zu button lenses past the %zu cap", dropped,
-                kMaxButtonLenses);
-    if (root.dock.liquid) root.dock.liquid->TrimLensProbes(lens.lensCount);
-    return accepted;
+    return true;
 }
 
 void PrepareLiquid(Root& root, Measurements const& m) {
@@ -12969,12 +12981,12 @@ void PrepareLiquid(Root& root, Measurements const& m) {
         double dockHeight = m.visibleDockHeight();
         auto lens = DockLens(dockLeft, m.insets.top, dockWidth, dockHeight, EffectiveDockRadius(dockWidth, dockHeight),
                              m.outline, g_dockBorder, g_liquidSettings, scale);
-        auto accepted=AddButtonLenses(root, lens, scale);
+        dock.liquid->TrimLensProbes(lens.lensCount);  // No button lenses until Phase 3: a handed-over renderer's probes go.
         if (!dock.liquid->UpdateGeometry(
                 taskbarRect, pixelWidth, pixelHeight, lens, float(scale)))
             throw winrt::hresult_error(E_FAIL, L"Liquid renderer unavailable");
         if (attached) dock.liquid->UpdateSources();
-        if(!CommitButtonGlass(root,accepted))
+        if(!CommitButtonGlass(root))
             throw winrt::hresult_error(E_FAIL, L"Button appearance unavailable");
         dock.liquidRetryAt = 0;
         dock.liquidFailures = 0;
@@ -13834,10 +13846,9 @@ void RefreshItemStates() {
                 if (!element) continue;
                 changed=true;
                 ObserveButtonStates(source,element);
-                bool glass=ButtonGlassEnabled(g_theme,g_buttonLiquidLayer);
                 for (auto& plate : root.statePlates)
                     if (plate.buttonOwner==source.identity)
-                        PrepareStatePlate(root,plate,ButtonPlateLook(insets,glass));
+                        PrepareStatePlate(root,plate,ButtonPlateLook(insets,false));
             }
             auto trayInsets=root.measurements.trayPlateInsets();
             for(auto& plate:root.statePlates)
@@ -14219,8 +14230,7 @@ void SetModConfiguration(settingsjson::JsonObject const& local) {
     g_dockStyle = ReadDockStyle(local);
     // Edge sits on the screen edge: the frame drops the distance and the visible band keeps its height.
     g_dockEdgeDistance = g_dockStyle.shape != DockShape::Island ? 0 : LocalClamped(local, L"edgeDistance");
-    g_keepButtonRim = LocalBool(local, L"button.border");
-    g_buttonLiquidLayer = LocalBool(local, L"button.liquidLayer");
+    g_buttonElevation = LocalBool(local, L"button.elevation");
     bool trayEnabled = LocalBool(local, L"tray.enabled");
     g_grayscaleTrayIcons = trayEnabled && LocalBool(local, L"tray.grayscale");
     g_customTrayIcons = trayEnabled ? ReadTrayOverrides(local) : TrayOverrides{};
