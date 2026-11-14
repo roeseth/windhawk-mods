@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.4.11
+// @version         0.4.12
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -203,12 +203,13 @@ reader cannot parse runs every default until it is repaired. The settings reader
 supports
 single-line strings, booleans, decimal numbers, named tables, `#` comments,
 and double-quoted light/dark path pairs for tray assignments.
-The editor applies saved changes immediately. **Reload** discards unsaved edits
-and rereads the file; **Open TOML** opens it in Notepad. Externally edited files
-are not overwritten by an older editor snapshot. Reload the mod after editing
-the file outside the GUI, or use **Reload** then **Save & apply**.
-To reset all settings, remove the file and reload the mod. Opening the editor
-never overwrites an existing file.
+The editor applies saved changes immediately. **Reread file** rereads the file
+and asks before it discards unsaved edits; **Open TOML** opens it in Notepad.
+Externally edited files are not overwritten by an older editor snapshot. Turn
+the mod off and on in Windhawk after editing the file outside the GUI, or use
+**Reread file** then **Save & apply**.
+To reset all settings, remove the file and turn the mod off and on in Windhawk.
+Opening the editor never overwrites an existing file.
 
 Expert optics are grouped behind disclosure controls. **Preview Liquid glass**
 changes only the draft theme; Save & apply still controls when the taskbar changes.
@@ -277,10 +278,11 @@ Snell's neutral index also removes color fringing. **Tint color** accepts a
 `#RRGGBB` color; **Tint strength** controls its effect without adding a white fill.
 
 **Fluid response** follows pointer motion and settles when it stops. **Moving
-glints** can animate along the edge or follow the pointer. Both default off,
-respect Windows' animation preference, and leave controls and click targets in
-place. These controls are also available independently under **Settings UI**,
-where they apply to the floating panels and the glass controls.
+glints** can travel along the edge, or follow the pointer across the dock
+surface, brightest at the edge and fading out when the pointer leaves. Both
+default off, respect Windows' animation preference, and leave controls and click
+targets in place. These controls are also available independently under
+**Settings UI**, where they apply to the floating panels and the glass controls.
 
 The **Taskbar height and icon size** mod is detected automatically. When using
 it, set that mod's taskbar height to:
@@ -824,7 +826,8 @@ constexpr SettingField kSettingFields[]{
     SettingField{L"liquid.fluidViscosity", L"Fluid viscosity (%)", SettingKind::Number, 1, 65, 0, 100}
         .Needs(L"liquid.fluidStrength"),
     SettingField{L"liquid.glintMode", L"Moving glints", SettingKind::Choice, 1, 0, 0, 0, kGlintChoices}
-        .Help(L"Optional glints along the glass edge. Windows animation settings apply."),
+        .Help(L"Animated glints travel the glass edge. Follow pointer lights the glass surface under the pointer, "
+              L"brightest at the edge, and fades out when the pointer leaves. Windows animation settings apply."),
     SettingField{L"liquid.glintStrength", L"Glint strength (%)", SettingKind::Number, 1, 15, 0, 100}
         .Needs(L"liquid.glintMode", L"animated", L"pointer"),
     SettingField{L"liquid.glintSpeed", L"Glint speed (%)", SettingKind::Number, 1, 50, 1, 100}
@@ -1695,9 +1698,11 @@ DWORD WINAPI CatalogIconWorker(void* raw) {
     return 0;
 }
 
+double PixelLuminance(uint32_t pixel);
+winrt::Windows::UI::Color ForegroundColor(bool light);
 struct CatalogIconTile {
     Controls::Image image{nullptr};
-    Controls::Border background{nullptr};
+    Controls::Border background{nullptr}, badge{nullptr};
     Controls::TextBlock loading{nullptr}, source{nullptr};
     TrayIconFiles files;
     bool started{}, failed{};
@@ -2025,6 +2030,10 @@ struct SettingsEditor {
     std::array<Controls::StackPanel, 4> pages{nullptr, nullptr, nullptr, nullptr};
     Controls::TextBlock status{nullptr};
     Controls::Button save{nullptr}, reload{nullptr}, openFile{nullptr};
+    Controls::Grid confirmPanel{nullptr}; // "Discard unsaved changes?", appended to root like the picker.
+    UINT confirmMessage{}; WPARAM confirmParam{}; // The guarded message Discard changes replays.
+    Controls::Button::Click_revoker confirmDiscard, confirmKeep;
+    FrameworkElement::Loaded_revoker confirmLoaded;
     Controls::Button enableLiquid{nullptr};
     Controls::TextBlock liquidHint{nullptr};
     Controls::Button::Click_revoker enableLiquidClick;
@@ -2312,7 +2321,7 @@ void RebuildTrayRows(SettingsEditor& editor) {
     </Border>
     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,12,0" Spacing="4">
       <TextBlock x:Name="Label" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-      <TextBlock x:Name="Path" FontSize="12" Opacity="0.7" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="Path" FontSize="12" Opacity="0.7" TextWrapping="Wrap"/>
     </StackPanel>
     <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,10,0,0" Spacing="6">
       <Button x:Name="Choose" Content="Choose icon"/>
@@ -2320,7 +2329,9 @@ void RebuildTrayRows(SettingsEditor& editor) {
     </StackPanel>
   </Grid>
 </Border>)XAML").as<Controls::Border>();
-        card.FindName(L"Label").as<Controls::TextBlock>().Text(item.label);
+        auto label = card.FindName(L"Label").as<Controls::TextBlock>();
+        label.Text(item.label);
+        Controls::ToolTipService::SetToolTip(label, winrt::box_value(item.label));
         auto detail = card.FindName(L"Path").as<Controls::TextBlock>();
         auto icon = card.FindName(L"Icon").as<Controls::Image>();
         auto override = editor.trayOverrides.find(item.key);
@@ -2525,7 +2536,14 @@ void ReloadCatalogThumbnails(SettingsEditor& editor) {
     auto background = Media::SolidColorBrush(light
         ? winrt::Windows::UI::Color{255,32,38,50} : winrt::Windows::UI::Color{255,243,245,248});
     picker.previewBackground.Background(background);
+    // One Accent read for the badge's fill and text, so the pair can never come from two accents.
+    auto accent = editor.systemColors.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);
+    auto badgeFill = Media::SolidColorBrush(accent);
+    auto badgeText = Media::SolidColorBrush(ForegroundColor( // Same polarity rule as the lens text and glass buttons.
+        PixelLuminance(uint32_t(accent.R) << 16 | uint32_t(accent.G) << 8 | accent.B) < 0.179));
     for (auto& tile : picker.tiles) {
+        tile.badge.Background(badgeFill);
+        tile.badge.Child().as<Controls::TextBlock>().Foreground(badgeText);
         tile.started = tile.failed = false;
         tile.files = {};
         tile.image.Source(nullptr);
@@ -2565,19 +2583,18 @@ void FilterCatalogIcons(SettingsEditor& editor) {
         auto item = Markup::XamlReader::Load(LR"XAML(
 <GridViewItem xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-              Width="72" Height="104" Padding="4" HorizontalContentAlignment="Stretch"
+              Width="72" MinHeight="104" Padding="4" HorizontalContentAlignment="Stretch"
               VerticalContentAlignment="Stretch">
-  <Border x:Name="TileBackground" CornerRadius="8" Padding="6">
+  <Border x:Name="TileBackground" CornerRadius="8" Padding="2,6">
     <Grid>
-      <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="18"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <TextBlock x:Name="Loading" Text="…" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       <Image x:Name="Thumbnail" Stretch="Uniform"/>
-      <TextBlock x:Name="Source" Grid.Row="1" FontSize="9" Margin="0,5,0,0"
+      <TextBlock x:Name="Source" Grid.Row="1" FontSize="12" Margin="0,5,0,0"
                  HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <Border x:Name="AdaptiveBadge" Grid.Row="2" CornerRadius="4" Padding="5,0"
-              Margin="0,3,0,0" HorizontalAlignment="Center" Visibility="Collapsed"
-              Background="{ThemeResource SystemControlHighlightAccentBrush}">
-        <TextBlock Text="Auto" FontSize="10" Foreground="{ThemeResource SystemControlForegroundChromeWhiteBrush}"/>
+              Margin="0,3,0,0" HorizontalAlignment="Center" Visibility="Collapsed">
+        <TextBlock Text="Auto" FontSize="12"/>
       </Border>
     </Grid>
   </Border>
@@ -2596,6 +2613,7 @@ void FilterCatalogIcons(SettingsEditor& editor) {
         tile.image = item.FindName(L"Thumbnail").as<Controls::Image>();
         tile.background = item.FindName(L"TileBackground").as<Controls::Border>();
         tile.loading = item.FindName(L"Loading").as<Controls::TextBlock>();
+        tile.badge = item.FindName(L"AdaptiveBadge").as<Controls::Border>();
         picker.tiles.push_back(std::move(tile));
         picker.results.Items().Append(item);
     }
@@ -2742,7 +2760,7 @@ void OpenCatalogPicker(SettingsEditor& editor, std::wstring const& key) {
         else FilterCatalogIcons(editor);
     } catch (...) {
         CloseCatalogPicker(editor);
-        EditorStatus(editor, L"Could not open the Dashboard Icons picker.");
+        EditorStatus(editor, L"Could not open the Dashboard Icons picker. Try again, or choose Local image.");
     }
 }
 
@@ -2823,7 +2841,7 @@ void ReloadEditor(SettingsEditor& editor) {
         EditorStatus(editor, L"Changes apply when you save.");
     } catch (...) {
         editor.valid = false;
-        EditorStatus(editor, L"Cannot read settings. Open TOML to repair the file, then Reload.");
+        EditorStatus(editor, L"Cannot read settings. Open TOML to repair the file, then Reread file.");
     }
     editor.syncing = false;
     UpdateEditorEnabled(editor);
@@ -2905,12 +2923,13 @@ bool SaveEditor(SettingsEditor& editor) {
     AddTrayOverrides(values, editor.trayOverrides);
     auto document = SettingsDocument(values);
     if (ReadLocalFile(g_settingsPath) != editor.originalText) {
-        EditorStatus(editor, L"The file changed outside this window. Reload before saving.");
+        EditorStatus(editor, L"The file changed outside this window. Reread file before saving.");
         return false;
     }
     if (!editor.originalText || document != editor.originalDocument) {
         if (!WriteLocalFile(g_settingsPath, document, true)) {
-            EditorStatus(editor, L"Could not save settings. Your previous file was kept.");
+            EditorStatus(editor, L"Could not save settings. Your previous file was kept. "
+                                 L"Check that settings.toml is not read-only or open in another program, then save again.");
             return false;
         }
         editor.originalText = document;
@@ -2925,7 +2944,7 @@ bool SaveEditor(SettingsEditor& editor) {
         PostMessageW(dispatcher, kApplySettingsMessage, reinterpret_cast<WPARAM>(editor.window), 0)) {
         EditorStatus(editor, L"Saved. Applying settings...");
     } else {
-        EditorStatus(editor, L"Saved. Reload the mod to apply.");
+        EditorStatus(editor, L"Saved. To apply, turn the mod off and on in Windhawk.");
     }
     return true;
 }
@@ -2946,6 +2965,7 @@ void UpdateEditorTheme(SettingsEditor& editor) {
         editor.iconPicker.panel.RequestedTheme(theme);
         if (changed) ReloadCatalogThumbnails(editor);
     }
+    if (editor.confirmPanel) editor.confirmPanel.RequestedTheme(theme);
     LayoutEditor(editor);
     if (changed) RebuildTrayRows(editor);
 }
@@ -3148,6 +3168,60 @@ void FocusEditor(SettingsEditor& editor, Hosting::XamlSourceFocusNavigationReaso
     struct Reset { bool& value; ~Reset() { value = false; } } reset{editor.navigatingFocus};
     if (GetFocus() == editor.window && editor.child) SetFocus(editor.child);
     editor.island.NavigateFocus(Hosting::XamlSourceFocusNavigationRequest(reason));
+}
+
+void CloseDiscardConfirm(SettingsEditor& editor) {
+    if (!editor.confirmPanel) return;
+    editor.confirmDiscard.revoke();
+    editor.confirmKeep.revoke();
+    editor.confirmLoaded.revoke();
+    uint32_t index{};
+    if (editor.root && editor.root.Children().IndexOf(editor.confirmPanel, index))
+        editor.root.Children().RemoveAt(index);
+    editor.confirmPanel = nullptr;
+    editor.content.IsEnabled(true);
+    if (editor.confirmMessage == WM_COMMAND) editor.reload.Focus(FocusState::Programmatic);
+    else FocusEditor(editor, Hosting::XamlSourceFocusNavigationReason::First);
+}
+
+// Asks before a reread or close throws away unsaved edits. Same idiom as the
+// picker: a ContentDialog misbehaves in the island (see OpenCatalogPicker).
+void ConfirmDiscard(SettingsEditor& editor, UINT message, WPARAM wp) {
+    CloseDiscardConfirm(editor);
+    editor.confirmMessage = message;
+    editor.confirmParam = wp;
+    editor.confirmPanel = Markup::XamlReader::Load(LR"XAML(
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="#66000000" TabFocusNavigation="Cycle" AutomationProperties.Name="Discard unsaved changes?">
+ <Border MaxWidth="520" Margin="24" Padding="24" CornerRadius="8"
+         VerticalAlignment="Center" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+  <StackPanel Spacing="12">
+   <TextBlock Text="Discard unsaved changes?" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
+   <TextBlock Text="Everything changed since the last save is lost." TextWrapping="Wrap"/>
+   <Grid Margin="0,8,0,0">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Button x:Name="Discard" Content="Discard changes" HorizontalAlignment="Stretch" MinHeight="40"/>
+    <Button x:Name="Keep" Grid.Column="2" Content="Keep editing" HorizontalAlignment="Stretch" MinHeight="40"/>
+   </Grid>
+  </StackPanel>
+ </Border>
+</Grid>)XAML").as<Controls::Grid>();
+    editor.confirmPanel.RequestedTheme(editor.content.RequestedTheme());
+    auto discard = editor.confirmPanel.FindName(L"Discard").as<Controls::Button>();
+    auto keep = editor.confirmPanel.FindName(L"Keep").as<Controls::Button>();
+    editor.confirmDiscard = discard.Click(winrt::auto_revoke, [&editor](auto const&, auto const&) {
+        CloseDiscardConfirm(editor);
+        editor.dirty = false;
+        // Posted, not sent: the handler returns before WM_CLOSE destroys the island.
+        PostMessageW(editor.window, editor.confirmMessage, editor.confirmParam, 0);
+    });
+    editor.confirmKeep = keep.Click(winrt::auto_revoke,
+        [&editor](auto const&, auto const&) { CloseDiscardConfirm(editor); });
+    editor.confirmLoaded = editor.confirmPanel.Loaded(winrt::auto_revoke,
+        [keep](auto const&, auto const&) { keep.Focus(FocusState::Keyboard); });
+    editor.root.Children().Append(editor.confirmPanel);
+    editor.content.IsEnabled(false);
 }
 
 bool RouteEditorFrameInput(SettingsEditor& editor, MSG const& message) {
@@ -3452,7 +3526,7 @@ void CreateEditorContent(SettingsEditor& editor) {
       <Grid x:Name="EditorActions">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-        <Button x:Name="Reload" Content="Reload" ToolTipService.ToolTip="Discard unsaved changes and reread the file"/>
+        <Button x:Name="Reload" Content="Reread file" ToolTipService.ToolTip="Reread settings.toml from disk. Unsaved changes ask before they are discarded."/>
         <Button x:Name="OpenFile" Grid.Column="1" Content="Open TOML" Margin="8,0,8,0"/>
         <Button x:Name="Save" Grid.Column="2" Content="Save &amp; apply" FontWeight="SemiBold" HorizontalAlignment="Right"
                  ToolTipService.ToolTip="Save and apply (Ctrl+S)"/>
@@ -4016,16 +4090,22 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
         if (message == WM_COMMAND) {
             int id = LOWORD(wp);
             if (id == kEditorSave) { SaveEditor(*editor); return 0; }
-            if (id == kEditorReload) { ReloadEditor(*editor); RequestPreviewMetrics(*editor); return 0; }
+            if (id == kEditorReload) {
+                if (editor->dirty) { ConfirmDiscard(*editor, WM_COMMAND, kEditorReload); return 0; }
+                ReloadEditor(*editor);
+                RequestPreviewMetrics(*editor);
+                return 0;
+            }
             if (id == kEditorRefreshPreview) { RequestPreviewMetrics(*editor); return 0; }
             if (id == kEditorOpenFile) {
-                if (!OpenSettingsFile()) EditorStatus(*editor, L"Could not open the TOML file.");
+                if (!OpenSettingsFile())
+                    EditorStatus(*editor, (L"Could not open Notepad. The file is " + g_settingsPath + L".").c_str());
                 return 0;
             }
         }
         if (message == kSettingsAppliedMessage) {
             if (!editor->dirty)
-                EditorStatus(*editor, wp ? L"Saved, but could not apply. Reload the mod to retry."
+                EditorStatus(*editor, wp ? L"Saved, but the taskbar did not update. Turn the mod off and on in Windhawk."
                                          : L"Saved and applied");
             RequestPreviewMetrics(*editor);
             return 0;
@@ -4037,6 +4117,8 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
         }
         if (message == WM_CLOSE) {
             CloseCatalogPicker(*editor);
+            // CloseSettingsEditor waits on this thread; a programmatic close must never wait on the user.
+            if (editor->dirty && !g_editorCancel && !g_stopping) { ConfirmDiscard(*editor, WM_CLOSE, 0); return 0; }
             if (editor->filePicker) editor->filePicker->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
             DestroyWindow(window);
             return 0;
@@ -4053,7 +4135,7 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
         }
     } catch (...) {
         Wh_Log(L"[UWSET] editor operation failed hr=%08X", winrt::to_hresult().value);
-        if (editor) EditorStatus(*editor, L"Could not complete this operation.");
+        if (editor) EditorStatus(*editor, L"Could not complete that action. Close and reopen the editor, then try again.");
         if (message == WM_CREATE) return -1;
         return 0;
     }
@@ -4147,7 +4229,7 @@ DWORD WINAPI SettingsEditorThread(void*) {
             while (GetMessageW(&message, nullptr, 0, 0) > 0) {
                 if (RouteEditorFrameInput(editor, message)) continue;
                 if (message.message == WM_KEYDOWN && message.wParam == 'S' && GetKeyState(VK_CONTROL) < 0) {
-                    if (!editor.iconPicker.open) SendMessageW(window, WM_COMMAND, kEditorSave, 0);
+                    if (!editor.iconPicker.open && !editor.confirmPanel) SendMessageW(window, WM_COMMAND, kEditorSave, 0);
                     continue;
                 }
                 BOOL handled{};
@@ -4155,8 +4237,7 @@ DWORD WINAPI SettingsEditorThread(void*) {
                 if (handled) continue;
                 if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE) {
                     if (editor.iconPicker.open) { CloseCatalogPicker(editor); continue; }
-                    PostMessageW(window, WM_CLOSE, 0, 0);
-                    continue;
+                    if (editor.confirmPanel) { CloseDiscardConfirm(editor); continue; }
                 }
                 if (message.message == WM_KEYDOWN && message.wParam == VK_TAB && !editor.island.HasFocus()) {
                     FocusEditor(editor,
@@ -6137,7 +6218,7 @@ struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
         float clipPadding[2]{};
         float bodyMaterialTint[4]{};
         float fluidPointer[4]{}; // Position and settled displacement, output pixels.
-        float glintClock[4]{}; // Time, pointer present, animation allowed, reserved.
+        float glintClock[4]{}; // Time, pointer presence 0..1, animation allowed, reserved.
         float border[4]{}; // r, g, b, a in 0..1.
         float borderWidth[4]{}; // x: width in pixels, 0 = none; the rest keeps cbuffer alignment.
         float outputOffset[4]{}; // x, y: output pixel to backdrop pixel; z: 1 draws the lenses alone, clear elsewhere.
@@ -6683,7 +6764,12 @@ float3 glassLighting(Glass g, float2 pixel, float2 p, float2 halfExtent, out flo
             active = 1;
         }
         float reach = max(1, min(halfExtent.x, halfExtent.y) * 2 * glintSize);
-        highlight += (1 - smoothstep(0, reach, length(p - light))) * glintStrength * g.edge * active;
+        float envelope = g.edge;
+        if (glintMode > 1.5) { // Follow pointer: a flat disc over the whole surface, the rim twice as bright, reaching three times the edge glint.
+            reach *= 3;
+            envelope = lerp(0.5, 1, g.edge);
+        }
+        highlight += (1 - smoothstep(0, reach, length(p - light))) * glintStrength * envelope * active;
     }
     float innerStroke = smoothstep(-2.5, -1.5, g.distance) *
                         (1 - smoothstep(-1, 0, g.distance));
@@ -6894,6 +6980,7 @@ float4 ps(VertexOutput input) : SV_Target {
     float motionSampleSeconds{1.0f / 60};
     bool motionActive{};
     bool effectsAnimating{}, pointerActive{};
+    float glintActive{}; // Pointer presence the shader sees: snaps to 1 on entry, settles out after the pointer leaves.
     BOOL effectsAllowed{TRUE};
     float pointerX{}, pointerY{}, velocityX{}, velocityY{};
     float fluidX{}, fluidY{}, fluidDx{}, fluidDy{};
@@ -7720,11 +7807,14 @@ float4 ps(VertexOutput input) : SV_Target {
         effectsAnimating = false;
         if (!effectsAllowed || (settings.fluidStrength <= 0 && settings.glintMode <= 0)) {
             fluidDx = fluidDy = 0;
+            glintActive = 0;
             return;
         }
         effectSeconds = std::fmod(effectSeconds + dt * .001 * settings.glintSpeed, 62.8318530718);
         float follow = 1 - std::exp(-dt / (25 + settings.fluidViscosity * 180));
         float settle = 1 - std::exp(-dt / (80 + settings.fluidViscosity * 620));
+        glintActive = pointerActive ? 1 : glintActive * (1 - settle);
+        if (glintActive < 0.01f) glintActive = 0;
         fluidX += (pointerX - fluidX) * follow;
         fluidY += (pointerY - fluidY) * follow;
         float age = std::chrono::duration<float, std::milli>(now - pointerAt).count();
@@ -7742,10 +7832,11 @@ float4 ps(VertexOutput input) : SV_Target {
         output.fluidPointer[1] = settings.fluidStrength > 0 ? fluidY : pointerY;
         output.fluidPointer[2] = fluidDx; output.fluidPointer[3] = fluidDy;
         output.glintClock[0] = float(effectSeconds);
-        output.glintClock[1] = pointerActive ? 1 : 0;
+        output.glintClock[1] = glintActive;
         output.glintClock[2] = 1;
         effectsAnimating = (settings.glintMode == 1 && settings.glintStrength > 0) ||
-            fluidDx != 0 || fluidDy != 0;
+            fluidDx != 0 || fluidDy != 0 ||
+            (settings.glintMode == 2 && settings.glintStrength > 0 && glintActive > 0 && !pointerActive);
     }
 
     void SetMotionActive(bool active) noexcept {
@@ -12865,7 +12956,10 @@ void PrepareLiquid(Root& root, Measurements const& m) {
             }
             renderer->FollowDock(dock.geometry);
             dock.liquid = std::move(renderer);
-            root.glassPointer = std::make_unique<GlassPointerBinding>(root.frame, dock.background, dock.liquid);
+            // The tray frame is the frame's sibling (see Refresh), so the pointer is observed on their parent.
+            auto pointerSource = Media::VisualTreeHelper::GetParent(root.frame).try_as<UIElement>();
+            root.glassPointer = std::make_unique<GlassPointerBinding>(
+                pointerSource ? pointerSource : root.frame.as<UIElement>(), dock.background, dock.liquid);
             dock.liquid->SetMotionActive(!g_liquidMotionBatches.empty());
             dock.attachedVisual = dock.liquid->visualRoot;
             Hosting::ElementCompositionPreview::SetElementChildVisual(
@@ -13048,6 +13142,13 @@ void LeadHull(Root& root, double target) {
     }
     if (std::abs(target - root.lead) < 0.01) return;
     root.lead = target;
+    BOOL animate = FALSE; // Windows places the buttons instantly when animation effects are off; the hull must not ease behind them.
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
+    if (!animate) {
+        root.metrics.StopAnimation(L"lead"); // A running ease from before the preference changed must not keep driving the scalar.
+        root.metrics.InsertScalar(L"lead", static_cast<float>(target));
+        return;
+    }
     auto compositor = root.metrics.Compositor();
     auto ease = compositor.CreateScalarKeyFrameAnimation();
     ease.InsertKeyFrame(1, static_cast<float>(target),
