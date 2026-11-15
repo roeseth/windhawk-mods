@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.4.14
+// @version         0.4.15
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -128,17 +128,17 @@ for steadier colors, or use 0 for immediate sampling. It is saved as
 `windowSeconds` in `[settings.adaptive]` and also applies to adaptive tray artwork.
 Color changes fade between colors. High contrast always retains Windows' colors.
 
-**Custom tray icons** lists current app icons, including overflow icons.
+**App tray icons** lists current app icons, including overflow icons.
 **Enable custom tray icons** controls grayscale and all icon replacements.
 Turning it off restores original icons without deleting your saved choices.
 The toggle is saved as `enabled` in `[settings.tray]` and defaults to on.
 **Use grayscale** removes their color while preserving transparency and live
-icon updates. **Choose icon** then **Local image** assigns a local PNG, ICO,
+icon updates. **Choose icon** then **Choose a local image…** assigns a local PNG, ICO,
 JPEG, BMP, GIF, or TIFF to an icon; **Use original** removes that assignment.
 Grayscale also applies
 to custom images. System glyphs are excluded. Assignments use Windows' icon
-identifiers and are saved in `[settings.tray.icons]`. **Choose icon → Dashboard
-Icons** searches the [Dashboard Icons](https://dashboardicons.com/icons) catalog,
+identifiers and are saved in `[settings.tray.icons]`. **Choose icon → Search Dashboard
+Icons…** searches the [Dashboard Icons](https://dashboardicons.com/icons) catalog,
 including selfh.st, LobeHub, and Simple Icons. The image grid labels each source;
 available wordmarks appear as separate choices. Icons marked **Auto** follow text
 color automatically, using the same background sampling as adaptive text and
@@ -191,7 +191,7 @@ for panels), with antialiased coverage. The XAML host blends edge coverage
 against the raw desktop backdrop, and the opaque body stays custom-rendered.
 Maximized windows keep square corners.
 Settings UI glass also exposes refraction models, surface profiles, Snell thickness
-and refractive index, magnification, distortion, chromatic aberration, lighting,    
+and refractive index, magnification, distortion, color fringing, lighting,    
 Fresnel reflection, brightness, saturation, and panel opacity. These controls affect
 the floating panels and the glass controls independently of the taskbar.
 This is the mod's only settings file; Windhawk has no separate customization
@@ -266,14 +266,14 @@ Bevel lens concentrates distortion along a pronounced bevel, adapted from
 **Rim refraction**; Layered adds **Rim width**, while Bevel adds **Bevel sharpness**.
 
 All models offer convex circle, convex squircle, concave, and raised-lip surface
-profiles. Additional magnification, chromatic aberration, and micro-distortion
+profiles. Magnification, color fringing, and micro-distortion
 can be combined with any model. **Corner boost** strengthens the corners;
 **Edge ripple** and **Ripple spacing** add a structured wave along the edge.
 **Capture edge softness** eases displaced samples back inside the captured area;
 0 retains clamped sampling.
 
 **Lighting** offers Original, Rich specular, or Directional rim. The directional
-rim has angle, opacity, and color-saturation controls. Finish controls include
+rim has angle, strength, and color-saturation controls. Finish controls include
 overall saturation and cool glass tint. **Shadow** controls the dock's opacity,
 softness, and vertical offset; its mask follows the native dock animation and
 cannot extend beyond the taskbar's window area. The original optical model
@@ -379,6 +379,7 @@ setting.
 #include <winrt/Windows.UI.Xaml.Markup.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
 #include <winrt/Windows.UI.Xaml.Automation.h>
+#include <winrt/Windows.UI.Xaml.Documents.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Text.h>
 #include <winrt/Windows.System.h>
@@ -687,8 +688,8 @@ constexpr SettingChoice kFontChoices[]{
     {L"default", L"Windows"}, {L"light", L"Light"},
     {L"dark", L"Dark"}, {L"adaptive", L"Adaptive"}};
 constexpr SettingChoice kPresetChoices[]{
-    {L"custom", L"Custom"}, {L"regular", L"Regular glass"},
-    {L"frosted", L"Frosted glass"}, {L"dark", L"Dark glass"}};
+    {L"custom", L"Custom"}, {L"regular", L"Regular"},
+    {L"frosted", L"Frosted"}, {L"dark", L"Dark"}};
 constexpr SettingChoice kRefractionChoices[]{
     {L"biconvex", L"Biconvex"}, {L"snell", L"Snell's law"},
     {L"dome", L"Dome magnifier"}, {L"layered", L"Layered refraction"},
@@ -749,35 +750,35 @@ constexpr SettingField kSettingFields[]{
         .Help(L"Unified is one dock around the buttons and the tray. Separate splits it into a button bar and a tray bar, Bar distance apart."),
     SettingField{L"barDistance", L"Bar distance (DIP)", SettingKind::Number, 0, static_cast<int>(kBarGap), 0, 100}
         .Needs(L"layout", L"separate")
-        .Help(L"How far apart Separate's two bars are where they come nearest. Edge arc's flares and leaning ends on their facing sides move the bars apart, so the curves never touch. On a monitor too narrow for the dock, the bars close in, down to the curves touching, before the buttons move left."),
+        .Help(L"How far apart Separate’s two bars are at their nearest points. On a narrow monitor the bars close in before the buttons move left."),
     SettingField{L"shape", L"Shape", SettingKind::Segmented, 0, 0, 0, 0, kShapeChoices}
         .Help(L"Island floats off the screen edge with every corner rounded. Edge sits on the screen edge, square where it meets it. Edge arc also curves out along the screen edge at each side, like a tab."),
     SettingField{L"alignment", L"Alignment", SettingKind::Segmented, 0, 0, 0, 0, kAlignmentChoices}
         .Help(L"Whole group centers the buttons and the tray together. Button area centers Start through the last app; the tray follows on the right."),
-    SettingField{L"slantAngle", L"Curve angle (°)", SettingKind::Number, 0, 90, 30, 90}
-        .Help(L"How steep the middle of each curve is, from the screen edge: higher is steeper and narrower, and 90 stands the ends upright. Below 90 the dock's ends lean out toward the screen edge, the facing ends of Separate's two bars too. Every curve shares one radius, the shorter bar's: a taller end runs straight at this angle between its two arcs, and Unified's step to a tray reduced by less than the tray band's height leans less steeply. Every curve keeps clear of the buttons and the tray; every end sits 24 DIP from its nearest icon, and with Smaller tray the step to the tray sits at least 24 DIP from the last button's icon. Where the dock is too wide for its monitor, the tray's end meets the screen's side square."),
+    SettingField{L"slantAngle", L"Curve angle (degrees)", SettingKind::Number, 0, 90, 30, 90}
+        .Help(L"How steep each curve is, from the screen edge. 90 stands the dock’s ends upright; lower angles lean them out toward the screen edge."),
     SettingField{L"smallerTray", L"Smaller tray", SettingKind::Toggle, 0, 0}
-        .Help(L"Lowers the tray's side of the dock on the side away from the screen edge. Unified joins the two heights with an S curve before the tray; Separate shortens the tray bar."),
+        .Help(L"Lowers the tray’s side of the dock on the side away from the screen edge. Unified joins the two heights with an S curve before the tray; Separate shortens the tray bar."),
     SettingField{L"trayReduction", L"Tray height reduction (DIP)", SettingKind::Number, 0, 8, 1, 100}.Needs(L"smallerTray")
-        .Help(L"How much lower the tray side is. The limit is the dock's height less 24 DIP, so the tray band keeps at least 24 DIP."),
+        .Help(L"How much lower the tray side is. The limit is the dock’s height less 24 DIP, so the tray band keeps at least 24 DIP."),
     SettingField{L"cornerRadius", L"Dock corner radius (DIP)", SettingKind::Number, 0, 12, 0, 100}.Opens(L"Geometry")
-        .Help(L"Rounded corners are limited to half the visible shape's width or height, so the slider ends at half the dock's height, or half the tray's with Smaller tray. Edge arc's curves and Smaller tray's step take their radius from the tray band and the Curve angle instead."),
+        .Help(L"Limited to half the dock’s height, or half the tray’s with Smaller tray. Edge arc’s curves size themselves from the Curve angle instead."),
     SettingField{L"buttonCornerRadius", L"Button corner radius (DIP)", SettingKind::Number, 0, 12, 0, 100}
-        .Help(L"Rounded corners are limited to half the visible shape's width or height."),
+        .Help(L"Rounded corners are limited to half the visible shape’s width or height."),
     SettingField{L"buttonVerticalPadding", L"Button vertical padding (DIP)", SettingKind::Number, 0, 4, 0, 100}
         .Help(L"Space above and below each button background. Icons and click targets keep their native size."),
     SettingField{L"edgeDistance", L"Distance from screen edge (DIP)", SettingKind::Number, 0, 4, 0, 100}
         .Needs(L"shape", L"island"),  // Edge and Edge arc sit on the screen edge.
     SettingField{L"button.elevation", L"Elevated highlights", SettingKind::Toggle, 0, 1}.Opens(L"Buttons")
         .Help(L"App buttons and tray items get a flat fill under a 1-DIP border that fades from top to bottom while hovered, "
-              L"pressed or in the foreground, in place of Windows' plates. Works with every dock theme; off in high contrast."),
+              L"pressed or in the foreground, in place of Windows’ plates. Works with every dock theme; off in high contrast."),
     SettingField{L"button.highlight", L"Liquid highlight", SettingKind::Toggle, 0, 1}
         .Help(L"One highlight travels between the button and the tray item under the pointer. Under Liquid glass it is "
               L"a glass lens with a small blob at the pointer; under Glass and Frosted glass a plain plate. Off under the "
               L"Windows theme and in high contrast. Windows animation settings apply."),
     SettingField{L"highlight.blobSize", L"Blob size (% of button height)", SettingKind::Number, 0, 25, 5, 100}
         .Opens(L"Highlight motion").Needs(L"button.highlight").Needs(L"theme", L"liquid")
-        .Help(L"Diameter of the pointer blob under Liquid glass, as a share of the button's height."),
+        .Help(L"Diameter of the pointer blob under Liquid glass, as a share of the button’s height."),
     SettingField{L"highlight.stiffness", L"Spring stiffness", SettingKind::Number, 0, 150, 10, 1000}.Needs(L"button.highlight")
         .Help(L"How hard the highlight is pulled toward the hovered button. Higher arrives faster."),
     SettingField{L"highlight.damping", L"Spring damping", SettingKind::Number, 0, 20, 1, 200}.Needs(L"button.highlight")
@@ -787,7 +788,8 @@ constexpr SettingField kSettingFields[]{
     SettingField{L"tray.highlightPadding", L"Highlight vertical padding (DIP)", SettingKind::Number, 2, 8, 0, 100}
         .Opens(L"Tray highlights"),
     {L"tray.highlightRadius", L"Highlight corner radius (DIP)", SettingKind::Number, 2, 12, 0, 100},
-    {L"tray.enabled", L"Enable custom tray icons", SettingKind::Toggle, 2, 1},
+    SettingField{L"tray.enabled", L"Enable custom tray icons", SettingKind::Toggle, 2, 1}
+        .Help(L"Turning custom tray icons off keeps your choices saved."),
     SettingField{L"tray.grayscale", L"Use grayscale", SettingKind::Toggle, 2}.Needs(L"tray.enabled"),
     SettingField{L"liquid.preset", L"Preset", SettingKind::Choice, 1, 0, 0, 0, kPresetChoices}.Opens(L"Material"),
     SettingField{L"liquid.model", L"Refraction model", SettingKind::Choice, 1, 0, 0, 0, kRefractionChoices}
@@ -804,18 +806,18 @@ constexpr SettingField kSettingFields[]{
         .Needs(L"liquid.model", L"snell")
         .Help(L"1.00 does not bend light; ordinary glass is approximately 1.50."),
     SettingField{L"liquid.refraction", L"Refraction (%)", SettingKind::Number, 1, 69, 0, 200}.Opens(L"Refraction"),
-    {L"liquid.magnification", L"Additional magnification (%)", SettingKind::Number, 1, 0, 0, 200},
-    {L"liquid.chromaticAberration", L"Chromatic aberration (%)", SettingKind::Number, 1, 5, 0, 30},
+    {L"liquid.magnification", L"Magnification (%)", SettingKind::Number, 1, 0, 0, 200},
+    {L"liquid.chromaticAberration", L"Color fringing (%)", SettingKind::Number, 1, 5, 0, 30},
     {L"liquid.distortion", L"Micro-distortion (%)", SettingKind::Number, 1, 0, 0, 100},
     SettingField{L"liquid.lighting", L"Lighting", SettingKind::Choice, 1, 0, 0, 0, kLightingChoices}.Opens(L"Lighting")
-        .Help(L"Original and Rich specular use the highlight intensity. At 0%, specular highlights are disabled; refraction and Fresnel remain independent."),
-    SettingField{L"liquid.specular", L"Specular highlight (%)", SettingKind::Number, 1, 0, 0, 100}
+        .Help(L"Original and Rich specular use Glass highlights. At 0%, the highlights are disabled; refraction and Fresnel remain independent."),
+    SettingField{L"liquid.specular", L"Glass highlights (%)", SettingKind::Number, 1, 0, 0, 100}
         .Needs(L"liquid.lighting", L"original", L"rich"),
     {L"liquid.edgeHighlight", L"Edge highlight (%)", SettingKind::Number, 1, 5, 0, 100},
     {L"liquid.fresnel", L"Fresnel reflection (%)", SettingKind::Number, 1, 100, 0, 200},
     SettingField{L"liquid.lightAngle", L"Rim light angle (degrees)", SettingKind::Number, 1, -60, -180, 180}
         .Needs(L"liquid.lighting", L"rim"),
-    SettingField{L"liquid.rimOpacity", L"Rim light opacity (%)", SettingKind::Number, 1, 40, 0, 100}
+    SettingField{L"liquid.rimOpacity", L"Rim light strength (%)", SettingKind::Number, 1, 40, 0, 100}
         .Needs(L"liquid.lighting", L"rim"),
     SettingField{L"liquid.rimSaturation", L"Rim color saturation (%)", SettingKind::Number, 1, 400, 0, 1000}
         .Needs(L"liquid.lighting", L"rim"),
@@ -825,7 +827,7 @@ constexpr SettingField kSettingFields[]{
     {L"liquid.saturation", L"Saturation (%)", SettingKind::Number, 1, 0, -100, 100},
     {L"liquid.tint", L"Cool glass tint (%)", SettingKind::Number, 1, 0, 0, 100},
     SettingField{L"liquid.shadowOpacity", L"Shadow opacity (%)", SettingKind::Number, 1, 0, 0, 100}.Opens(L"Shadow")
-        .Help(L"Shadows follow the dock and are limited to the taskbar's window area."),
+        .Help(L"Shadows follow the dock and are limited to the taskbar’s window area."),
     SettingField{L"liquid.shadowBlur", L"Shadow softness (DIP)", SettingKind::Number, 1, 12, 0, 72}
         .Needs(L"liquid.shadowOpacity"),
     SettingField{L"liquid.shadowOffset", L"Shadow vertical offset (DIP)", SettingKind::Number, 1, 4, -40, 40}
@@ -1877,22 +1879,27 @@ constexpr int kEditorSave = 7101, kEditorReload = 7102, kEditorOpenFile = 7103,
 constexpr PCWSTR kEditorClass = L"Windhawk.UltrawideSettings." WH_MOD_ID;
 constexpr PCWSTR kEditorFrameProperty = L"Windhawk.UltrawideSettings.Frame";
 constexpr int kEditorCaptionHeight = 48, kEditorCaptionButtonWidth = 46;
+// The editor body's two roles, indexed by dark: the solid fill the acrylic falls back to, and the text on it.
+// Every lens text-polarity decision blends against kBodyFill, so one value must serve every site.
+constexpr winrt::Windows::UI::Color kBodyFill[2]{{255, 243, 243, 243}, {255, 32, 32, 32}},
+                                    kBodyText[2]{{255, 20, 20, 20}, {255, 245, 245, 245}};
 std::mutex g_editorMutex;
 HANDLE g_editorThread{};
 std::atomic<HWND> g_editorWindow{};
 std::atomic<bool> g_editorCancel{};
 
-// Linear progress toward target; drawing eases it.
+// Progress runs 0..1 from `from` to `target`; drawing eases it, so a reversed leg is still an ease-out.
 struct GlassMotion {
-    float value{}, target{};
+    float from{}, target{}, progress = 1;
     bool Step(float milliseconds, float duration) {
-        if (value == target) return false;
-        float step = milliseconds / duration;
-        value = target > value ? std::min(target, value + step) : std::max(target, value - step);
+        if (progress >= 1) return false;
+        progress = std::min(1.0f, progress + milliseconds / duration);
         return true;
     }
+    // A new target starts from the value drawn now, so a reversal mid-flight never jumps.
+    void Retarget(float value) { if (value == target) return; from = Eased(); target = value; progress = 0; }
     // Ease-out cubic, close to WinUI's fast-out control curve.
-    float Eased() const { float rest = 1 - value; return 1 - rest * rest * rest; }
+    float Eased() const { float rest = 1 - progress; return std::lerp(from, target, 1 - rest * rest * rest); }
 };
 constexpr float kPressInMs = 100, kPressOutMs = 200, kKnobSlideMs = 200, kNavSlideMs = 280;
 struct GlassPress {
@@ -1913,6 +1920,9 @@ struct EditorControl {
     // A segmented knob's start and last drawn bounds, in its list's coordinates so a scroll cannot move them.
     winrt::Windows::Foundation::Rect segmentFrom{}, segmentCard{};
     std::wstring help, lastValidColor;
+    Controls::TextBlock helpLine{nullptr}; // The row's visible help, also the reason a dimmed row is unavailable.
+    Media::Brush helpBrush{nullptr}; // The help line's secondary brush; a dimmed row lends it the label's brush instead.
+    Controls::Border swatch{nullptr}; // A colour row's last valid colour.
     Controls::Primitives::Selector::SelectionChanged_revoker selection;
     Controls::ToggleSwitch::Toggled_revoker toggled;
     Controls::TextBox::TextChanging_revoker textChanged;
@@ -2069,7 +2079,7 @@ struct SettingsEditor {
     std::optional<std::pair<WPARAM, LPARAM>> laidOutSize; // The last WM_SIZE laid out.
     bool framePointerOver{};
     UINT dpi{96};
-    bool syncing{}, valid{}, dirty{}, navigatingFocus{}, compactLayout{};
+    bool syncing{}, valid{}, dirty{}, navigatingFocus{}, compactLayout{}, rtl{};
     double layoutScale{};
     Hosting::DesktopWindowXamlSource island{nullptr};
     Controls::Grid root{nullptr};
@@ -2086,6 +2096,7 @@ struct SettingsEditor {
     FrameworkElement::Loaded_revoker confirmLoaded;
     Controls::Button enableLiquid{nullptr};
     Controls::TextBlock liquidHint{nullptr};
+    Controls::TextBlock uiHint{nullptr}; // The Settings UI page's count of rows its model hides.
     Controls::Button::Click_revoker enableLiquidClick;
     std::vector<EditorSection> sections;
     Controls::ListBox::SelectionChanged_revoker navigationChanged;
@@ -2129,6 +2140,7 @@ struct SettingsEditor {
     winrt::Windows::UI::ViewManagement::UISettings systemColors;
     winrt::Windows::UI::ViewManagement::UISettings::ColorValuesChanged_revoker colorsChanged;
     winrt::Windows::UI::ViewManagement::UISettings::TextScaleFactorChanged_revoker textScaleChanged;
+    winrt::Windows::UI::ViewManagement::UISettings::AdvancedEffectsEnabledChanged_revoker effectsChanged;
     TrayOverrides trayOverrides;
     std::vector<TrayCatalogItem> catalog;
     std::vector<TrayEditorRow> trayRows;
@@ -2180,9 +2192,9 @@ void StartEditorMotion(SettingsEditor& editor) noexcept {
                 bool moving = editor.navSlide.Step(dt, kNavSlideMs);
                 for (auto& control : editor.controls) moving |= control.knob.Step(dt, kKnobSlideMs);
                 for (auto& press : editor.presses)
-                    moving |= press.motion.Step(dt, press.motion.target > press.motion.value ? kPressInMs : kPressOutMs);
+                    moving |= press.motion.Step(dt, press.motion.target > press.motion.from ? kPressInMs : kPressOutMs);
                 std::erase_if(editor.presses, [](auto const& press) {
-                    if (press.motion.target || press.motion.value) return false;
+                    if (press.motion.target || press.motion.progress < 1) return false;
                     // The surface scales the pressed controls it draws; one it skipped must not stay grown.
                     press.element.ClearValue(UIElement::RenderTransformProperty());
                     press.element.ClearValue(UIElement::RenderTransformOriginProperty());
@@ -2208,7 +2220,7 @@ void SetEditorPress(SettingsEditor& editor, FrameworkElement const& element, boo
         if (!pressed) return;
         press = editor.presses.insert(press, GlassPress{element, {}});
     }
-    press->motion.target = pressed;
+    press->motion.Retarget(pressed);
     StartEditorMotion(editor);
 }
 
@@ -2217,7 +2229,7 @@ void RequestPreviewMetrics(SettingsEditor& editor) {
     if (dispatcher && PostMessageW(dispatcher, kQueryPreviewMetricsMessage,
             reinterpret_cast<WPARAM>(editor.window),
             reinterpret_cast<LPARAM>(MonitorFromWindow(editor.window, MONITOR_DEFAULTTONEAREST)))) {
-        editor.preview.measurement.Text(L"Measuring taskbar...");
+        editor.preview.measurement.Text(L"Measuring taskbar…");
     } else {
         ApplyPreviewMetrics(editor, {});
     }
@@ -2255,7 +2267,7 @@ std::wstring EditorNumberText(int value, SettingField const& field) {
 std::wstring EditorFieldError(EditorControl const& control, SettingField const& field) {
     if (field.kind == SettingKind::Color)
         return ValidGlassColor(control.input.as<Controls::TextBox>().Text())
-            ? L"" : L"Enter a color such as #88AAFF.";
+            ? L"" : L"Enter a color as #RRGGBB, for example #88AAFF.";
     int value{};
     if (field.kind != SettingKind::Number || EditorNumber(control.input.as<Controls::TextBox>(),field,value))
         return {};
@@ -2270,15 +2282,22 @@ bool UpdateEditorValidation(SettingsEditor& editor) {
         auto& control=editor.controls[i];
         if(!control.error) continue;
         auto message=EditorFieldError(control,kSettingFields[i]);
-        if(message.empty() && kSettingFields[i].kind==SettingKind::Color)
+        if(message.empty() && kSettingFields[i].kind==SettingKind::Color) {
             control.lastValidColor=control.input.as<Controls::TextBox>().Text();
+            if(control.swatch) { // The swatch shows the last valid colour, so a half-typed value never blanks it.
+                unsigned rgb=wcstoul(control.lastValidColor.c_str()+1,nullptr,16);
+                control.swatch.Background(Media::SolidColorBrush({255,BYTE(rgb>>16),BYTE(rgb>>8),BYTE(rgb)}));
+            }
+        }
         if(!control.input.IsEnabled()) message.clear();
         valid &= message.empty();
         auto displayed=message.empty()?message:message+L" Preview keeps the last valid value.";
         if(control.error.Text()!=displayed) control.error.Text(displayed);
         control.error.Visibility(message.empty()?Visibility::Collapsed:Visibility::Visible);
+        winrt::hstring aid=control.helpLine?control.helpLine.Text():winrt::hstring(control.help);
         Automation::AutomationProperties::SetHelpText(control.input,
-            message.empty()?control.help:displayed);
+            message.empty()?aid:winrt::hstring(displayed));
+        Automation::AutomationProperties::SetIsDataValidForForm(control.input,message.empty());
     }
     return valid;
 }
@@ -2305,6 +2324,22 @@ void UpdateEditorEnabled(SettingsEditor& editor) {
             kind == SettingKind::Color ? 0 : control.input.as<Controls::Primitives::Selector>().SelectedIndex();
         if (state >= 0) states[i] = 1u << state;
     }
+    // Why a dimmed row is unavailable: the first failing need, named by its row.
+    auto reason = [&](auto const& rule) -> std::wstring {
+        for (auto const& need : rule.all) {
+            if (!need.states || (states[need.row] & need.states)) continue;
+            auto const& ruler = kSettingFields[need.row];
+            std::wstring text = L"Available when " + std::wstring(ruler.label);
+            if (ruler.kind == SettingKind::Toggle) return text + L" is on.";
+            if (ruler.kind == SettingKind::Number) return text + L" is above 0.";
+            std::wstring names;
+            for (size_t c = 0; c < ruler.choices.size(); ++c)
+                if (need.states & (1u << c)) names += (names.empty() ? L"" : L" or ") + std::wstring(ruler.choices[c].label);
+            return text + L" is " + names + L".";
+        }
+        return {};
+    };
+    size_t hidden[4]{}; // Rows a page's model collapsed, for its hint line.
     for (size_t i = 0; i < editor.controls.size(); ++i) {
         auto const& rule = kRowRules[i];
         bool enabled = true, any = !rule.any[0].states;
@@ -2317,14 +2352,38 @@ void UpdateEditorEnabled(SettingsEditor& editor) {
         editor.controls[i].input.IsEnabled(editor.valid && enabled);
         if (editor.controls[i].slider) editor.controls[i].slider.IsEnabled(editor.valid && enabled);
         editor.controls[i].row.Opacity(editor.valid && enabled ? 1 : 0.5);
+        if (collapses && !enabled) ++hidden[kSettingFields[i].page & 3];
+        if (auto& line = editor.controls[i].helpLine) {
+            auto text = editor.controls[i].help;
+            if (!collapses && !enabled) if (auto why = reason(rule); !why.empty()) text += (text.empty() ? L"" : L" ") + why;
+            if (line.Text() != text) line.Text(text);
+            line.Visibility(text.empty() ? Visibility::Collapsed : Visibility::Visible);
+            // The reason is what a dimmed row is for: at the row's half opacity it takes the label's brush, not the
+            // secondary one, so it reads as well as the label. Screen readers get the same text (a Number or Color
+            // row's validation rewrites it with the error sentence afterwards).
+            auto label = editor.controls[i].card.FindName(L"Label").as<Controls::TextBlock>();
+            line.Foreground(enabled ? editor.controls[i].helpBrush : label.Foreground());
+            Automation::AutomationProperties::SetHelpText(editor.controls[i].input, text);
+        }
     }
     for(auto& section:editor.sections) UpdateEditorSection(section,section.page!=1 || (liquid && custom));
     editor.enableLiquid.Visibility(liquid && custom?Visibility::Collapsed:Visibility::Visible);
     editor.enableLiquid.Content(winrt::box_value(liquid?L"Use custom controls":L"Preview Liquid glass"));
     editor.enableLiquid.IsEnabled(editor.valid);
-    editor.liquidHint.Text(!liquid?L"Preview the Liquid glass theme before applying it." :
-        !custom?L"This preset sets the effect. Choose Custom to adjust individual settings." :
-        L"Open a group to fine-tune the effect. Changes stay in the preview until you save.");
+    auto hiddenSentence = [](size_t n) -> std::wstring {
+        if (!n) return {};
+        return n == 1 ? std::wstring(L"1 setting that does not apply to these choices is hidden.")
+                      : std::to_wstring(n) + L" settings that do not apply to these choices are hidden.";
+    };
+    std::wstring hint = L"Open a group to fine-tune the effect. Changes stay in the preview until you save.";
+    if (auto more = hiddenSentence(hidden[1]); !more.empty()) hint += L" " + more;
+    editor.liquidHint.Text(!liquid ? winrt::hstring(L"Preview the Liquid glass theme before applying it.") :
+        !custom ? winrt::hstring(L"This preset sets the effect. Choose Custom to adjust individual settings.") : winrt::hstring(hint));
+    if (editor.uiHint) {
+        auto more = hiddenSentence(hidden[3]);
+        if (editor.uiHint.Text() != more) editor.uiHint.Text(more);
+        editor.uiHint.Visibility(more.empty() ? Visibility::Collapsed : Visibility::Visible);
+    }
     editor.save.IsEnabled(editor.valid);
 }
 
@@ -2343,12 +2402,12 @@ void RequestTrayCatalog(SettingsEditor& editor) {
     if (!editor.trayStatus) return;
     if (auto dispatcher = g_dispatch.load(); dispatcher &&
         PostMessageW(dispatcher, kQueryTrayCatalogMessage, reinterpret_cast<WPARAM>(editor.window), 0))
-        editor.trayStatus.Text(L"Reading current tray icons...");
+        editor.trayStatus.Text(L"Reading current tray icons…");
     else
         editor.trayStatus.Text(L"Open settings from the taskbar to read its tray icons.");
 }
 
-void RebuildTrayRows(SettingsEditor& editor) {
+void RebuildTrayRows(SettingsEditor& editor, std::wstring const& focusKey = {}) {
     if (!editor.trayList) return;
     editor.trayRows.clear(); // Revoke handlers before removing their buttons.
     editor.trayList.Children().Clear();
@@ -2365,13 +2424,13 @@ void RebuildTrayRows(SettingsEditor& editor) {
     <Grid.ColumnDefinitions><ColumnDefinition Width="52"/><ColumnDefinition/></Grid.ColumnDefinitions>
     <Border Width="40" Height="40" VerticalAlignment="Center">
       <Grid>
-        <TextBlock x:Name="Placeholder" Text="App" FontSize="11" Opacity="0.6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <TextBlock x:Name="Placeholder" Text="App" FontSize="11" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <Image x:Name="Icon" Stretch="Uniform"/>
       </Grid>
     </Border>
     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,12,0" Spacing="4">
       <TextBlock x:Name="Label" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-      <TextBlock x:Name="Path" FontSize="12" Opacity="0.7" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Path" FontSize="12" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" TextWrapping="Wrap"/>
     </StackPanel>
     <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,10,0,0" Spacing="6">
       <Button x:Name="Choose" Content="Choose icon"/>
@@ -2407,13 +2466,13 @@ void RebuildTrayRows(SettingsEditor& editor) {
         row.reset = card.FindName(L"Reset").as<Controls::Button>();
         row.choose.IsEnabled(editor.valid && enabled);
         row.reset.IsEnabled(editor.valid && enabled && custom);
-        Automation::AutomationProperties::SetName(row.choose, L"Choose image for " + item.label);
+        Automation::AutomationProperties::SetName(row.choose, L"Choose icon for " + item.label);
         Automation::AutomationProperties::SetName(row.reset, L"Use original icon for " + item.label);
         Controls::MenuFlyout menu;
         row.local = Controls::MenuFlyoutItem();
-        row.local.Text(L"Local image...");
+        row.local.Text(L"Choose a local image…");
         row.simple = Controls::MenuFlyoutItem();
-        row.simple.Text(L"Dashboard Icons...");
+        row.simple.Text(L"Search Dashboard Icons…");
         menu.Items().Append(row.local); menu.Items().Append(row.simple);
         row.choose.Flyout(menu);
         row.localClick = row.local.Click(winrt::auto_revoke,
@@ -2424,11 +2483,19 @@ void RebuildTrayRows(SettingsEditor& editor) {
             [&editor, key = item.key](auto const&, auto const&) {
                 editor.trayOverrides.erase(key);
                 EditorChanged(editor);
-                RebuildTrayRows(editor);
+                RebuildTrayRows(editor, key);
             });
         editor.trayRows.push_back(std::move(row));
         editor.trayList.Children().Append(card);
     }
+    // The rebuild destroyed the pressed button; put focus back on that row (WCAG 2.4.3).
+    if (!focusKey.empty())
+        for (size_t i = 0; i < editor.catalog.size() && i < editor.trayRows.size(); ++i)
+            if (editor.catalog[i].key == focusKey) {
+                auto& row = editor.trayRows[i];
+                (row.reset.IsEnabled() ? row.reset : row.choose).Focus(FocusState::Programmatic);
+                break;
+            }
     UpdateEditorSurface(editor);
 }
 
@@ -2459,7 +2526,7 @@ void ChooseTrayImage(SettingsEditor& editor, std::wstring const& key) {
         LoadTrayImage(path); // Validate before changing the draft or saved file.
         editor.trayOverrides[key] = {path, path};
         EditorChanged(editor);
-        RebuildTrayRows(editor);
+        RebuildTrayRows(editor, key);
     } catch (winrt::hresult_error const& error) {
         EditorStatus(editor, (L"Cannot use that image. " + std::wstring(error.message())).c_str());
     } catch (...) {
@@ -2495,7 +2562,7 @@ void StartCatalogJob(SettingsEditor& editor) {
     picker.use.IsEnabled(false);
     picker.preview.Source(nullptr);
     picker.retry.Visibility(Visibility::Collapsed);
-    picker.status.Text(L"Loading Dashboard Icons and its sources...");
+    picker.status.Text(L"Loading Dashboard Icons and its sources…");
     try { picker.job = StartCatalogDownload(editor); }
     catch (...) {
         picker.status.Text(L"Could not start the download.");
@@ -2543,10 +2610,12 @@ void UpdateCatalogGridStatus(CatalogIconPicker& picker) {
         loaded += !tile.files.empty();
         failed += tile.failed;
     }
-    auto text = std::to_wstring(picker.tiles.size()) + L" of " +
-                std::to_wstring(picker.matchCount) + L" icons.";
+    auto count = [](size_t n) { return std::to_wstring(n); };
+    auto text = picker.matchCount == picker.tiles.size()
+        ? (picker.matchCount == 1 ? std::wstring(L"1 icon.") : count(picker.matchCount) + L" icons.")
+        : count(picker.tiles.size()) + L" of " + count(picker.matchCount) + L" icons.";
     if (loaded + failed < picker.tiles.size())
-        text += L" Loading " + std::to_wstring(loaded) + L"/" + std::to_wstring(picker.tiles.size()) + L"...";
+        text += L" Loading " + count(loaded) + L"/" + count(picker.tiles.size()) + L"…";
     else if (failed)
         text += L" Some icons could not load. Retry or choose another icon.";
     else if (picker.matchCount > picker.tiles.size())
@@ -2639,7 +2708,7 @@ void FilterCatalogIcons(SettingsEditor& editor) {
     <Grid>
       <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <TextBlock x:Name="Loading" Text="…" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-      <Image x:Name="Thumbnail" Stretch="Uniform"/>
+      <Image x:Name="Thumbnail" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw"/>
       <TextBlock x:Name="Source" Grid.Row="1" FontSize="12" Margin="0,5,0,0"
                  HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <Border x:Name="AdaptiveBadge" Grid.Row="2" CornerRadius="4" Padding="5,0"
@@ -2710,13 +2779,14 @@ void OpenCatalogPicker(SettingsEditor& editor, std::wstring const& key) {
         picker.panel = Markup::XamlReader::Load(LR"XAML(
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      Background="#66000000" TabFocusNavigation="Cycle" AutomationProperties.Name="Dashboard Icons">
- <Border MaxWidth="520" Margin="24" Padding="24" CornerRadius="8"
+      Background="#66000000" TabFocusNavigation="Cycle" AutomationProperties.Name="Dashboard Icons"
+      AutomationProperties.LandmarkType="Custom" AutomationProperties.LocalizedLandmarkType="Dashboard Icons dialog">
+ <Border x:Name="Card" MaxWidth="520" Margin="24" Padding="24" CornerRadius="8"
          VerticalAlignment="Center" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
          BorderThickness="0">
   <Grid>
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <TextBlock Text="Dashboard Icons" FontSize="24" Margin="0,0,0,16"/>
+   <TextBlock Text="Dashboard Icons" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"/>
    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Spacing="12">
     <TextBox x:Name="Search" PlaceholderText="Search brands, e.g. Steam or Discord"
@@ -2732,14 +2802,15 @@ void OpenCatalogPicker(SettingsEditor& editor, std::wstring const& key) {
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition/></Grid.ColumnDefinitions>
       <Border x:Name="PreviewBackground" Width="64" Height="64" CornerRadius="8" Background="#202632">
-        <Image x:Name="IconPreview" Width="44" Height="44" Stretch="Uniform"/>
+        <Image x:Name="IconPreview" Width="44" Height="44" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw"/>
       </Border>
-      <TextBlock x:Name="SelectedName" Grid.Column="1" VerticalAlignment="Center"
+      <TextBlock x:Name="SelectedName" Grid.Column="1" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"
                  Text="Select an icon to preview it" TextWrapping="Wrap"/>
     </Grid>
-    <TextBlock x:Name="Status" FontSize="12" Opacity="0.7" TextWrapping="Wrap"/>
+    <TextBlock x:Name="Status" FontSize="12" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" TextWrapping="Wrap"
+               Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite"/>
     <Button x:Name="Retry" Content="Retry" Visibility="Collapsed"/>
-    <TextBlock Text="Auto icons follow text color. Other icons use their original artwork." FontSize="12" Opacity="0.7" TextWrapping="Wrap"/>
+    <TextBlock Text="Auto icons follow text color. Other icons use their original artwork." FontSize="12" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" TextWrapping="Wrap"/>
     <HyperlinkButton Content="Dashboard Icons · Sources and attribution" NavigateUri="https://dashboardicons.com/icons"
                      Padding="0" HorizontalAlignment="Left"/>
     </StackPanel>
@@ -2806,11 +2877,28 @@ void OpenCatalogPicker(SettingsEditor& editor, std::wstring const& key) {
         // a desktop XAML island. Keep the picker in the main input site.
         editor.root.Children().Append(picker.panel);
         editor.content.IsEnabled(false);
+        // A modal appears in place: 150 ms of opacity, and a 0.97 scale when animation effects are on. Close stays instant.
+        auto panelVisual = Hosting::ElementCompositionPreview::GetElementVisual(picker.panel);
+        auto compositor = panelVisual.Compositor();
+        auto easeOut = compositor.CreateCubicBezierEasingFunction({0.33f, 1.f}, {0.68f, 1.f});
+        auto fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0, 0); fade.InsertKeyFrame(1, 1, easeOut);
+        fade.Duration(std::chrono::milliseconds(150));
+        panelVisual.StartAnimation(L"Opacity", fade);
+        BOOL animate = FALSE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
+        if (animate) {
+            auto card = Hosting::ElementCompositionPreview::GetElementVisual(find(L"Card").as<UIElement>());
+            card.StartAnimation(L"CenterPoint", compositor.CreateExpressionAnimation(L"Vector3(this.Target.Size.X / 2, this.Target.Size.Y / 2, 0)"));
+            auto scale = compositor.CreateVector3KeyFrameAnimation();
+            scale.InsertKeyFrame(0, {0.97f, 0.97f, 1.f}); scale.InsertKeyFrame(1, {1.f, 1.f, 1.f}, easeOut);
+            scale.Duration(std::chrono::milliseconds(150));
+            card.StartAnimation(L"Scale", scale);
+        }
         if (picker.entries.empty()) StartCatalogJob(editor);
         else FilterCatalogIcons(editor);
     } catch (...) {
         CloseCatalogPicker(editor);
-        EditorStatus(editor, L"Could not open the Dashboard Icons picker. Try again, or choose Local image.");
+        EditorStatus(editor, L"Could not open the Dashboard Icons picker. Try again, or choose a local image.");
     }
 }
 
@@ -2944,7 +3032,7 @@ bool SaveEditor(SettingsEditor& editor) {
             auto color = input.as<Controls::TextBox>().Text();
             if(!input.IsEnabled() && !ValidGlassColor(color)) color=editor.controls[i].lastValidColor;
             if (!ValidGlassColor(color)) {
-                EditorStatus(editor, L"Enter a tint color as #RRGGBB, for example #88AAFF.");
+                EditorStatus(editor, (std::wstring(field.label) + L": Enter a color as #RRGGBB, for example #88AAFF.").c_str());
                 editor.navigation.SelectedIndex(field.page);
                 if(editor.controls[i].disclosure) editor.controls[i].disclosure.IsChecked(true);
                 input.Focus(FocusState::Programmatic);
@@ -2992,7 +3080,7 @@ bool SaveEditor(SettingsEditor& editor) {
     UpdateEditorEnabled(editor);
     if (auto dispatcher = g_dispatch.load(); dispatcher &&
         PostMessageW(dispatcher, kApplySettingsMessage, reinterpret_cast<WPARAM>(editor.window), 0)) {
-        EditorStatus(editor, L"Saved. Applying settings...");
+        EditorStatus(editor, L"Saved. Applying settings…");
     } else {
         EditorStatus(editor, L"Saved. To apply, turn the mod off and on in Windhawk.");
     }
@@ -3005,7 +3093,10 @@ void UpdateEditorTheme(SettingsEditor& editor) {
     BOOL dark = RegGetValueW(HKEY_CURRENT_USER,
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS
-        ? !light : editor.systemColors.GetColorValue(UIColorType::Background).R < 128;
+        ? !light : [&] { // No registry value: the system background's luminance, the same 0.179 the adaptive text uses.
+            auto c = editor.systemColors.GetColorValue(UIColorType::Background);
+            return PixelLuminance(uint32_t(c.R) << 16 | uint32_t(c.G) << 8 | c.B) < 0.179;
+        }();
     auto theme = dark ? ElementTheme::Dark : ElementTheme::Light;
     bool changed = editor.content.RequestedTheme() != theme;
     if (editor.root) editor.root.RequestedTheme(theme);
@@ -3069,9 +3160,10 @@ LRESULT EditorFrameHitTest(SettingsEditor const& editor, POINT point) {
     }
     if (point.y < rect.top + EditorScale(editor, kEditorCaptionHeight)) {
         int button = EditorScale(editor, kEditorCaptionButtonWidth);
-        if (point.x >= rect.right - button) return HTCLOSE;
-        if (point.x >= rect.right - button * 2) return HTMAXBUTTON;
-        if (point.x >= rect.right - button * 3) return HTMINBUTTON;
+        int fromEdge = editor.rtl ? point.x - rect.left : rect.right - 1 - point.x; // The caption buttons sit at the reading end.
+        if (fromEdge < button) return HTCLOSE;
+        if (fromEdge < button * 2) return HTMAXBUTTON;
+        if (fromEdge < button * 3) return HTMINBUTTON;
         return HTCAPTION;
     }
     POINT local{point.x - rect.left, point.y - rect.top};
@@ -3082,7 +3174,8 @@ LRESULT EditorFrameHitTest(SettingsEditor const& editor, POINT point) {
 winrt::Windows::UI::Color EditorCaptionTint(SettingsEditor const& editor, size_t i) {
     int state = editor.captionStates[i];
     if (!state) return {};
-    if (i == 2) return {BYTE(state == 2 ? 210 : 176), 196, 43, 28};
+    // Windows' own opaque close pair: #C42B1C on hover, lightened while pressed so the press still reads.
+    if (i == 2) return state == 2 ? winrt::Windows::UI::Color{255, 212, 84, 72} : winrt::Windows::UI::Color{255, 196, 43, 28};
     BYTE channel = editor.content.RequestedTheme() == ElementTheme::Dark ? 255 : 0;
     return {BYTE(state == 2 ? 72 : 40), channel, channel, channel};
 }
@@ -3114,6 +3207,7 @@ void UpdateEditorCaption(SettingsEditor& editor) {
     for (size_t i = 0; i < editor.captionButtons.size(); ++i) {
         auto button = editor.captionButtons[i];
         auto tint = EditorCaptionTint(editor, i);
+        // The logical top-right corner: XAML's right-to-left flow mirrors the rendering, so it lands at the left there.
         button.CornerRadius(i == 2 && !maximized ? CornerRadius{0,8,0,0} : CornerRadius{});
         if (contrast && states[i])
             button.Foreground(Media::SolidColorBrush(systemColor(COLOR_HIGHLIGHTTEXT)));
@@ -3124,7 +3218,7 @@ void UpdateEditorCaption(SettingsEditor& editor) {
             glass.BackgroundSource(Media::AcrylicBackgroundSource::Backdrop);
             double opacity = tint.A / 255.0;
             glass.TintOpacity(opacity);
-            BYTE background = editor.content.RequestedTheme() == ElementTheme::Dark ? 32 : 243;
+            BYTE background = kBodyFill[editor.content.RequestedTheme() == ElementTheme::Dark].R;
             auto blend = [&](BYTE channel) {
                 return BYTE(std::lround(channel * opacity + background * (1 - opacity)));
             };
@@ -3178,16 +3272,19 @@ void ApplyEditorLayout(SettingsEditor& editor,double width,double textScale) {
     editor.preview.caption.Visibility(compact?Visibility::Collapsed:Visibility::Visible);
     double actionWidth=(compact?width-std::min(300.0,184*textScale):420*textScale)-44;
     bool stacked=actionWidth<320*textScale;
-    Controls::Grid::SetRow(editor.reload,stacked?1:0);
-    Controls::Grid::SetRow(editor.openFile,stacked?1:0);
+    // Stacked, the primary moves below the two secondaries, so the visual order is the Tab order.
+    Controls::Grid::SetRow(editor.reload,0);
+    Controls::Grid::SetRow(editor.openFile,0);
+    Controls::Grid::SetRow(editor.save,stacked?1:0);
     Controls::Grid::SetColumn(editor.save,stacked?0:2);
     Controls::Grid::SetColumnSpan(editor.save,stacked?3:1);
-    editor.reload.Margin({0,stacked?8.0:0.0,0,0});
-    editor.openFile.Margin({8,stacked?8.0:0.0,8,0});
+    editor.save.Margin({0,stacked?8.0:0.0,0,0});
+    editor.reload.Margin({0,0,0,0});
+    editor.openFile.Margin({8,0,8,0});
     if(editor.layoutScale!=textScale) {
         for(size_t i=0;i<editor.controls.size();++i) {
             auto kind=kSettingFields[i].kind;
-            if(kind==SettingKind::Choice) editor.controls[i].input.Width(152*textScale);
+            if(kind==SettingKind::Choice) editor.controls[i].input.MinWidth(152*textScale);
             else if(kind==SettingKind::Number) editor.controls[i].input.Width(64*textScale);
             else if(kind==SettingKind::Color) editor.controls[i].input.Width(105*textScale);
         }
@@ -3384,11 +3481,11 @@ void CreateEditorContent(SettingsEditor& editor) {
     </Style>
     <Style TargetType="ComboBox">
       <Setter Property="MinHeight" Value="36"/>
-      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="CornerRadius" Value="8"/>
     </Style>
     <Style TargetType="TextBox">
       <Setter Property="MinHeight" Value="32"/>
-      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="CornerRadius" Value="8"/>
     </Style>
   </Grid.Resources>
   <Grid.RowDefinitions>
@@ -3404,32 +3501,12 @@ void CreateEditorContent(SettingsEditor& editor) {
   </Grid>
   <Grid x:Name="EditorLiquid" Grid.RowSpan="3" Grid.ColumnSpan="3" IsHitTestVisible="False"/>
 
-  <Grid x:Name="EditorTitlebar" Grid.Column="1" Grid.ColumnSpan="2" Background="Transparent">
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
-      <Button x:Name="MinimizeWindow" Style="{StaticResource CaptionButtonStyle}" Width="46" Height="44" MinWidth="0" Padding="0"
-              CornerRadius="0" Background="Transparent" BorderThickness="0"
-              AutomationProperties.Name="Minimize" ToolTipService.ToolTip="Minimize">
-        <FontIcon Glyph="&#xE921;" FontSize="11"/>
-      </Button>
-      <Button x:Name="MaximizeWindow" Style="{StaticResource CaptionButtonStyle}" Width="46" Height="44" MinWidth="0" Padding="0"
-              CornerRadius="0" Background="Transparent" BorderThickness="0"
-              AutomationProperties.Name="Maximize" ToolTipService.ToolTip="Maximize">
-        <FontIcon x:Name="MaximizeGlyph" Glyph="&#xE922;" FontSize="11"/>
-      </Button>
-      <Button x:Name="CloseWindow" Style="{StaticResource CaptionButtonStyle}" Width="46" Height="44" MinWidth="0" Padding="0"
-              CornerRadius="0" Background="Transparent" BorderThickness="0"
-              AutomationProperties.Name="Close" ToolTipService.ToolTip="Close">
-        <FontIcon Glyph="&#xE8BB;" FontSize="11"/>
-      </Button>
-    </StackPanel>
-  </Grid>
-
   <Border x:Name="EditorSidebar" Grid.RowSpan="3" CornerRadius="32"
           Margin="12,12,0,12" Padding="8,18,8,16"
           Background="{ThemeResource SystemControlBackgroundAltHighBrush}">
     <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <StackPanel x:Name="EditorHeader" Spacing="6" Margin="12,0,12,20" IsHitTestVisible="False">
+      <StackPanel x:Name="EditorHeader" Spacing="6" Margin="10,0,10,20" IsHitTestVisible="False">
         <FontIcon x:Name="EditorMark" Glyph="&#xE7F4;" FontSize="24" HorizontalAlignment="Left"/>
         <TextBlock Text="Ultrawide" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
         <TextBlock Text="Taskbar settings" FontSize="12" TextWrapping="Wrap"/>
@@ -3517,16 +3594,16 @@ void CreateEditorContent(SettingsEditor& editor) {
                        ToolTipService.ToolTip="Measure the taskbar on this monitor"/>
     </Grid>
     <Viewbox Grid.Row="1" Stretch="Uniform" HorizontalAlignment="Stretch" VerticalAlignment="Center">
-      <Canvas x:Name="PreviewCanvas" Width="640" Height="420" IsHitTestVisible="False"
-              AutomationProperties.Name="Taskbar appearance preview">
-        <Image x:Name="PreviewBackdrop" Width="640" Height="420"/>
+      <Canvas x:Name="PreviewCanvas" Width="640" Height="420" IsHitTestVisible="False" FlowDirection="LeftToRight"
+              AutomationProperties.Name="Taskbar appearance preview" AutomationProperties.AccessibilityView="Raw">
+        <Image x:Name="PreviewBackdrop" Width="640" Height="420" AutomationProperties.AccessibilityView="Raw"/>
         <Border x:Name="PreviewMaterial" Width="544" Height="48" Canvas.Left="48"/>
         <Grid x:Name="PreviewLiquid" Width="640" Height="420"/>
       </Canvas>
     </Viewbox>
     <StackPanel Grid.Row="2" Spacing="6" Margin="0,8,0,0">
-      <TextBlock x:Name="PreviewMeasurement" Text="Measuring taskbar..." FontSize="12"
-                 TextWrapping="Wrap"/>
+      <TextBlock x:Name="PreviewMeasurement" Text="Measuring taskbar…" FontSize="12" TextWrapping="Wrap"
+                 IsTextSelectionEnabled="True" Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>
   </Grid>
 
@@ -3540,31 +3617,30 @@ void CreateEditorContent(SettingsEditor& editor) {
       <Grid>
         <Grid x:Name="SettingsGlass" IsHitTestVisible="False"/>
         <StackPanel x:Name="AppearancePage">
-          <TextBlock Text="Taskbar appearance" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <TextBlock Text="Taskbar appearance" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
           <TextBlock Text="Shape your dock and choose how its content looks." FontSize="12" TextWrapping="Wrap"/>
           <StackPanel x:Name="AppearanceFields"/>
         </StackPanel>
         <StackPanel x:Name="LiquidPage" Visibility="Collapsed">
-          <TextBlock Text="Liquid glass" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <TextBlock Text="Liquid glass" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
           <TextBlock Text="Tune the light, depth, and finish." FontSize="12" TextWrapping="Wrap"/>
           <TextBlock x:Name="LiquidHint" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,12"/>
           <Button x:Name="EnableLiquid" Content="Preview Liquid glass" HorizontalAlignment="Left"/>
           <StackPanel x:Name="LiquidFields"/>
         </StackPanel>
         <StackPanel x:Name="TrayPage" Visibility="Collapsed">
-          <TextBlock Text="Tray icons" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <TextBlock Text="Tray icons" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
           <TextBlock Text="Unify icon colors or choose your own artwork." FontSize="12" TextWrapping="Wrap" Margin="0,0,0,16"/>
           <StackPanel x:Name="TrayFields"/>
-          <TextBlock Text="Turning customization off keeps your choices saved." FontSize="12"
-                     TextWrapping="Wrap" Margin="0,4,0,16"/>
-          <TextBlock Text="App tray icons" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,12"/>
-          <TextBlock x:Name="TrayStatus" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"/>
+          <TextBlock Text="App tray icons" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,16,0,12"/>
+          <TextBlock x:Name="TrayStatus" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12" AutomationProperties.LiveSetting="Polite"/>
           <StackPanel x:Name="TrayList"/>
         </StackPanel>
         <StackPanel x:Name="UiPage" Visibility="Collapsed">
-          <TextBlock Text="Settings UI" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
-          <TextBlock Text="Customize the window's glass surfaces."
+          <TextBlock Text="Settings UI" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <TextBlock Text="Customize the window’s glass surfaces."
                      FontSize="12" TextWrapping="Wrap"/>
+          <TextBlock x:Name="UiHint" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0" Visibility="Collapsed"/>
           <StackPanel x:Name="UiFields"/>
         </StackPanel>
       </Grid>
@@ -3585,6 +3661,27 @@ void CreateEditorContent(SettingsEditor& editor) {
   </Border>
     </Grid>
   </Border>
+
+  <!-- Last in source, so the reading order is sidebar, preview, settings, then the window buttons. -->
+  <Grid x:Name="EditorTitlebar" Grid.Column="1" Grid.ColumnSpan="2" Background="Transparent">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+      <Button x:Name="MinimizeWindow" Style="{StaticResource CaptionButtonStyle}" Width="46" Height="44" MinWidth="0" Padding="0"
+              CornerRadius="0" Background="Transparent" BorderThickness="0"
+              AutomationProperties.Name="Minimize" ToolTipService.ToolTip="Minimize">
+        <FontIcon Glyph="&#xE921;" FontSize="11"/>
+      </Button>
+      <Button x:Name="MaximizeWindow" Style="{StaticResource CaptionButtonStyle}" Width="46" Height="44" MinWidth="0" Padding="0"
+              CornerRadius="0" Background="Transparent" BorderThickness="0"
+              AutomationProperties.Name="Maximize" ToolTipService.ToolTip="Maximize">
+        <FontIcon x:Name="MaximizeGlyph" Glyph="&#xE922;" FontSize="11"/>
+      </Button>
+      <Button x:Name="CloseWindow" Style="{StaticResource CaptionButtonStyle}" Width="46" Height="44" MinWidth="0" Padding="0"
+              CornerRadius="0" Background="Transparent" BorderThickness="0"
+              AutomationProperties.Name="Close" ToolTipService.ToolTip="Close">
+        <FontIcon Glyph="&#xE8BB;" FontSize="11"/>
+      </Button>
+    </StackPanel>
+  </Grid>
 </Grid>
 </UserControl>)XAML").as<Controls::UserControl>();
     auto find = [&](PCWSTR name) { return editor.content.FindName(name); };
@@ -3630,10 +3727,12 @@ void CreateEditorContent(SettingsEditor& editor) {
                     find(L"UiPage").as<Controls::StackPanel>()};
     editor.status = find(L"Status").as<Controls::TextBlock>();
     editor.save = find(L"Save").as<Controls::Button>();
+    Automation::AutomationProperties::SetAcceleratorKey(editor.save, L"Ctrl+S");
     editor.reload = find(L"Reload").as<Controls::Button>();
     editor.openFile = find(L"OpenFile").as<Controls::Button>();
     editor.enableLiquid = find(L"EnableLiquid").as<Controls::Button>();
     editor.liquidHint = find(L"LiquidHint").as<Controls::TextBlock>();
+    editor.uiHint = find(L"UiHint").as<Controls::TextBlock>();
     auto appearance = find(L"AppearanceFields").as<Controls::StackPanel>();
     auto liquid = find(L"LiquidFields").as<Controls::StackPanel>();
     auto tray = find(L"TrayFields").as<Controls::StackPanel>();
@@ -3662,6 +3761,7 @@ void CreateEditorContent(SettingsEditor& editor) {
                 group.header.HorizontalContentAlignment(HorizontalAlignment::Left);
                 group.header.MinHeight(40);group.header.Padding({12,8,12,8});
                 group.header.Margin({0,12,0,6});group.header.CornerRadius({8,8,8,8});
+                group.header.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold()); // 14 SemiBold, as the plain section titles.
                 Automation::AutomationProperties::SetName(group.header,std::wstring(section)+L" settings");
                 group.body=Controls::StackPanel();
                 size_t index=editor.sections.size();
@@ -3678,7 +3778,7 @@ void CreateEditorContent(SettingsEditor& editor) {
             } else {
                 Controls::TextBlock title;
                 title.Text(section);
-                title.FontSize(13);
+                title.FontSize(14);
                 title.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
                 title.TextWrapping(TextWrapping::Wrap);
                 title.Margin({0,24,0,10});
@@ -3695,16 +3795,21 @@ void CreateEditorContent(SettingsEditor& editor) {
   <Grid x:Name="Row">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <TextBlock x:Name="Label" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+    <StackPanel VerticalAlignment="Center" Margin="0,0,10,0" Spacing="2">
+      <TextBlock x:Name="Label" FontSize="13" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Help" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
+                 Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>
+    </StackPanel>
   </Grid>
 </Border>)XAML").as<Controls::Border>();
         control.card = card;
         control.row = card.FindName(L"Row").as<Controls::Grid>();
         auto label = card.FindName(L"Label").as<Controls::TextBlock>();
         label.Text(field.label);
+        FrameworkElement cell = nullptr; // What the row's second column holds when it is more than the input.
         if (field.kind == SettingKind::Choice) {
             Controls::ComboBox choice;
-            choice.Width(152);
+            choice.MinWidth(152); choice.HorizontalAlignment(HorizontalAlignment::Right);
             for (auto const& item : field.choices) choice.Items().Append(winrt::box_value(item.label));
             control.input = choice;
             control.selection = choice.SelectionChanged(winrt::auto_revoke,
@@ -3742,7 +3847,7 @@ void CreateEditorContent(SettingsEditor& editor) {
                         control.knob = {1, 1};
                     } else {
                         control.segmentFrom = control.segmentCard;
-                        control.knob = {0, 1};
+                        control.knob = {0, 1, 0};
                         StartEditorMotion(editor);
                     }
                     EditorChanged(editor);
@@ -3756,10 +3861,10 @@ void CreateEditorContent(SettingsEditor& editor) {
             control.toggled = toggle.Toggled(winrt::auto_revoke,
                 [&editor, i](auto const&, auto const&) {
                     auto& knob = editor.controls[i].knob;
-                    knob.target = editor.controls[i].input.as<Controls::ToggleSwitch>().IsOn();
-                    // A reload places the knob; a change while editing slides it.
-                    if (editor.syncing) knob.value = knob.target;
-                    else StartEditorMotion(editor);
+                    float on = editor.controls[i].input.as<Controls::ToggleSwitch>().IsOn();
+                    // A reload places the knob; a change while editing slides it from where it is drawn.
+                    if (editor.syncing) knob = {on, on};
+                    else { knob.Retarget(on); StartEditorMotion(editor); }
                     EditorChanged(editor);
                     if (kSettingFields[i].page == 2 && !editor.syncing) RebuildTrayRows(editor);
                 });
@@ -3767,8 +3872,16 @@ void CreateEditorContent(SettingsEditor& editor) {
             Controls::TextBox color;
             color.Width(105);
             color.MaxLength(7);
-            color.PlaceholderText(L"#FFFFFF");
+            color.PlaceholderText(L"#RRGGBB");
             control.input = color;
+            control.swatch = Controls::Border();
+            control.swatch.Width(16); control.swatch.Height(16);
+            control.swatch.CornerRadius({4, 4, 4, 4});
+            control.swatch.VerticalAlignment(VerticalAlignment::Center);
+            Controls::StackPanel pair; pair.Orientation(Controls::Orientation::Horizontal); pair.Spacing(8);
+            pair.VerticalAlignment(VerticalAlignment::Center);
+            pair.Children().Append(control.swatch); pair.Children().Append(color);
+            cell = pair;
             control.textChanged = color.TextChanging(winrt::auto_revoke,
                 [&editor](auto const&, auto const&) { EditorChanged(editor); });
         } else {
@@ -3776,6 +3889,10 @@ void CreateEditorContent(SettingsEditor& editor) {
             number.Width(64);
             number.MaxLength(12);
             number.TextAlignment(TextAlignment::Right);
+            Input::InputScope scope; Input::InputScopeName name; // The touch keyboard opens its numeric layout.
+            name.NameValue(Input::InputScopeNameValue::Number);
+            scope.Names().Append(name); number.InputScope(scope);
+            Documents::Typography::SetNumeralAlignment(number, FontNumeralAlignment::Tabular);
             control.input = number;
             control.slider = Controls::Slider();
             control.slider.Minimum(field.minimum / field.displayDivisor);
@@ -3809,18 +3926,25 @@ void CreateEditorContent(SettingsEditor& editor) {
                     EditorChanged(editor);
                 });
         }
-        Controls::Grid::SetColumn(control.input, 1);
+        if (!cell) cell = control.input;
+        Controls::Grid::SetColumn(cell, 1);
         control.input.VerticalAlignment(VerticalAlignment::Center);
         Automation::AutomationProperties::SetName(control.input, field.label);
         Automation::AutomationProperties::SetAutomationId(control.input, field.key);
         // A UI row without help of its own explains the glass option as its Liquid row does.
         PCWSTR help = field.help ? field.help : field.mirrorOf ? SettingDefinition(field.mirrorOf).help : nullptr;
+        control.helpLine = card.FindName(L"Help").as<Controls::TextBlock>();
+        control.helpBrush = control.helpLine.Foreground();
         if (help) {
-            Controls::ToolTipService::SetToolTip(control.row, winrt::box_value(help));
             Automation::AutomationProperties::SetHelpText(control.input, help);
             control.help=help;
+            // The one sentence the Settings UI rows share stays a hover tooltip; every other help is a visible line.
+            if (std::wstring_view(help) == kUiGlassHelp) {
+                Controls::ToolTipService::SetToolTip(control.row, winrt::box_value(help));
+                control.helpLine = nullptr;
+            }
         }
-        control.row.Children().Append(control.input);
+        control.row.Children().Append(cell);
         if(field.kind==SettingKind::Number || field.kind==SettingKind::Color) {
             control.error=Controls::TextBlock();
             control.error.FontSize(12);control.error.TextWrapping(TextWrapping::Wrap);
@@ -3839,12 +3963,24 @@ void CreateEditorContent(SettingsEditor& editor) {
             // Before anything redraws: the page card slides on from where it was drawn.
             if (editor.navCard.Width > 0) {
                 editor.navFrom = editor.navCard;
-                editor.navSlide = {0, 1};
+                editor.navSlide = {0, 1, 0};
                 StartEditorMotion(editor);
             }
             int page = editor.navigation.SelectedIndex();
             for (int i = 0; i < static_cast<int>(editor.pages.size()); ++i)
                 editor.pages[i].Visibility(page == i ? Visibility::Visible : Visibility::Collapsed);
+            // The incoming page fades in under the sliding card; opacity only, so it also runs with animation effects off.
+            // The fade runs on the pages' host grid, so the glass plates (a child visual of its SettingsGlass sibling)
+            // fade with the text instead of appearing at full strength under it.
+            if (page >= 0 && page < int(editor.pages.size())) {
+                auto host = editor.pages[page].Parent().try_as<UIElement>();
+                auto incoming = Hosting::ElementCompositionPreview::GetElementVisual(host ? host : editor.pages[page].as<UIElement>());
+                auto fade = incoming.Compositor().CreateScalarKeyFrameAnimation();
+                fade.InsertKeyFrame(0, 0);
+                fade.InsertKeyFrame(1, 1, incoming.Compositor().CreateCubicBezierEasingFunction({0.33f, 1.f}, {0.68f, 1.f}));
+                fade.Duration(std::chrono::milliseconds(120));
+                incoming.StartAnimation(L"Opacity", fade);
+            }
             editor.scroll.ChangeView(nullptr, 0.0, nullptr, true);
             if (page == 2) RequestTrayCatalog(editor);
             UpdateEditorSurface(editor);
@@ -3880,7 +4016,7 @@ void CreateEditorContent(SettingsEditor& editor) {
     for (auto const& event : {UIElement::PointerReleasedEvent(), UIElement::PointerCanceledEvent(),
                               UIElement::PointerCaptureLostEvent()})
         onPointer(event, [&editor](auto const&) {
-            for (auto& press : editor.presses) press.motion.target = 0;
+            for (auto& press : editor.presses) press.motion.Retarget(0);
             if (!editor.presses.empty()) StartEditorMotion(editor);
         });
     auto hover = [&editor](FrameworkElement const& control) {
@@ -4052,7 +4188,9 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
         }
         if (message == WM_GETMINMAXINFO) {
             auto info = reinterpret_cast<MINMAXINFO*>(lp);
-            info->ptMinTrackSize = {EditorScale(*editor, 1000), EditorScale(*editor, 620)};
+            // Larger text needs a taller inspector, or the stacked footer pushes Save out of view.
+            double textScale = std::clamp(double(editor->systemColors.TextScaleFactor()), 1.0, 3.0);
+            info->ptMinTrackSize = {EditorScale(*editor, 1000), EditorScale(*editor, int(620 + 180 * (textScale - 1)))};
             MONITORINFO monitor{};
             monitor.cbSize = sizeof(monitor);
             if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
@@ -4134,6 +4272,7 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
             }
             editor->trayStatus.Text(!available ? L"Tray list unavailable in this host. Open settings from the taskbar."
                 : editor->catalog.empty() ? L"No app tray icons are currently registered."
+                : editor->catalog.size() == 1 ? std::wstring(L"1 app tray icon. Changes apply when you save.")
                 : (std::to_wstring(editor->catalog.size()) + L" app tray icons. Changes apply when you save."));
             RebuildTrayRows(*editor);
             return 0;
@@ -4178,6 +4317,7 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
             for (auto hook : editor->backdropHooks) if (hook) UnhookWinEvent(hook);
             editor->colorsChanged.revoke();
             editor->textScaleChanged.revoke();
+            editor->effectsChanged.revoke();
             CloseEditorPreview(*editor);
             CloseEditorSurface(*editor);
             g_editorWindow = nullptr;
@@ -4235,8 +4375,17 @@ DWORD WINAPI SettingsEditorThread(void*) {
                 RemovePropW(editor.child, kEditorFrameProperty);
                 winrt::throw_last_error();
             }
+            // 1 = right-to-left reading layout for the user's Windows display language (not the regional format).
+            wchar_t uiLanguage[LOCALE_NAME_MAX_LENGTH]{};
+            LCIDToLocaleName(GetUserDefaultUILanguage(), uiLanguage, LOCALE_NAME_MAX_LENGTH, 0);
+            DWORD layout{};
+            GetLocaleInfoEx(uiLanguage, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
+                            reinterpret_cast<LPWSTR>(&layout), sizeof(layout) / sizeof(wchar_t));
+            editor.rtl = layout == 1;
             CreateEditorContent(editor);
             editor.root = Controls::Grid();
+            // On the root, so the content, the picker and the discard panel (all its children) inherit the direction.
+            editor.root.FlowDirection(editor.rtl ? FlowDirection::RightToLeft : FlowDirection::LeftToRight);
             editor.root.Children().Append(editor.content);
             editor.island.Content(editor.root);
             UpdateEditorTheme(editor);
@@ -4266,6 +4415,7 @@ DWORD WINAPI SettingsEditorThread(void*) {
             };
             editor.colorsChanged=editor.systemColors.ColorValuesChanged(winrt::auto_revoke,refreshAppearance);
             editor.textScaleChanged=editor.systemColors.TextScaleFactorChanged(winrt::auto_revoke,refreshAppearance);
+            editor.effectsChanged=editor.systemColors.AdvancedEffectsEnabledChanged(winrt::auto_revoke,refreshAppearance);
             RequestPreviewMetrics(editor);
             RequestTrayCatalog(editor);
             if (g_stopping || g_editorCancel) {
@@ -4307,6 +4457,7 @@ DWORD WINAPI SettingsEditorThread(void*) {
         editor.takeFocus.revoke();
         editor.colorsChanged.revoke();
         editor.textScaleChanged.revoke();
+        editor.effectsChanged.revoke();
         editor.navigationChanged.revoke();
         editor.surfaceScrolled.revoke();
         editor.layoutUpdated.revoke();
@@ -4443,7 +4594,7 @@ void AddSettingsMenuEntry(Controls::MenuFlyout const& menu, FrameworkElement con
     });
     Controls::MenuFlyoutItem item;
     item.Name(kSettingsMenuName);
-    item.Text(L"Ultrawide taskbar settings...");
+    item.Text(L"Ultrawide taskbar settings…");
     Controls::FontIcon icon;
     icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
     icon.Glyph(L"\xE713");
@@ -5365,8 +5516,7 @@ Media::AcrylicBrush GlassMaterial(bool frosted, bool dark) {
                            : winrt::Windows::UI::Color{255, 250, 252, 255});
     acrylic.TintOpacity(frosted ? 0.45 : 0.08);
     acrylic.TintLuminosityOpacity(frosted ? 0.65 : 0.12);
-    acrylic.FallbackColor(dark ? winrt::Windows::UI::Color{255, 32, 32, 32}
-                               : winrt::Windows::UI::Color{255, 243, 243, 243});
+    acrylic.FallbackColor(kBodyFill[dark]);
     return acrylic;
 }
 
@@ -5945,6 +6095,7 @@ struct OwnedDock {
     Visual visual{nullptr};
     CompositionClip originalClip{nullptr};
     CompositionGeometricClip clip{nullptr};
+    bool fadeIn{}; // Set on the docks Save & apply rebuilds: the first PrepareDock fades the visual in, once.
     // The hull: the visible band, animated off Start. The tray and the liquid sampler follow it.
     CompositionRoundedRectangleGeometry geometry{nullptr};
     // The silhouette the clip, highlights, border line and shadow draw: the hull itself for
@@ -9375,14 +9526,14 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         using namespace winrt::Windows::UI::ViewManagement;
         bool contrast = HighContrastActive();
         bool dark = editor.content.RequestedTheme() == ElementTheme::Dark;
-        bool glass = !contrast;
+        // Windows' Transparency effects switch takes the solid path too; high contrast has always taken it.
+        bool glass = !contrast && editor.systemColors.AdvancedEffectsEnabled();
         // Decided before the renderer exists, so the first frame already shows glass
         // controls and a minimized window keeps them. A failed renderer falls back.
         bool glassControls = glass && !editor.glassFailed;
         int appearance = (glassControls ? 0 : 1) + (dark ? 5 : 0) + (contrast ? 10 : 0);
         bool restyle = appearance != editor.surfaceAppearance;
-        auto foreground = contrast ? editor.systemColors.GetColorValue(UIColorType::Foreground) :
-            dark ? Color{255,245,245,245} : Color{255,20,20,20};
+        auto foreground = contrast ? editor.systemColors.GetColorValue(UIColorType::Foreground) : kBodyText[dark];
         auto solid = [](Color color) { return Media::SolidColorBrush(color); };
         auto resourceColor=[&](ResourceDictionary const& resources,std::wstring const& name,Color color) {
             auto key=winrt::box_value(name);
@@ -9398,8 +9549,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         if (restyle) {
             updateCards = true;
             editor.surfaceAppearance = appearance;
-            auto background = contrast ? editor.systemColors.GetColorValue(UIColorType::Background) :
-                dark ? Color{255,32,32,32} : Color{255,243,243,243};
+            auto background = contrast ? editor.systemColors.GetColorValue(UIColorType::Background) : kBodyFill[dark];
             editor.surface.Background(solid(glass ? Color{0,0,0,0} : background));
             editor.content.Foreground(solid(foreground));
             if (editor.preview.refresh) editor.preview.refresh.Foreground(solid(foreground));
@@ -9417,7 +9567,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             // XAML islands otherwise composite partial-alpha pixels over white.
             // Supply only the raw desktop at the edge; the opaque GPU body
             // covers it everywhere else. No DWM material fill is enabled.
-            BOOL hostBackdrop = !contrast;
+            BOOL hostBackdrop = glass;
             DwmSetWindowAttribute(editor.window, DWMWA_USE_HOSTBACKDROPBRUSH,
                                   &hostBackdrop, sizeof(hostBackdrop));
             DWM_SYSTEMBACKDROP_TYPE backdrop = DWMSBT_NONE;
@@ -9426,7 +9576,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             DwmExtendFrameIntoClientArea(editor.window, &margins);
             if (auto target = editor.island.try_as<ICompositionSupportsSystemBackdrop>()) {
                 auto compositor = Hosting::ElementCompositionPreview::GetElementVisual(editor.content).Compositor();
-                target.SystemBackdrop(contrast ? nullptr : compositor.CreateHostBackdropBrush());
+                target.SystemBackdrop(glass ? compositor.CreateHostBackdropBrush() : nullptr);
             }
             auto acrylic = GlassMaterial(true, dark);
             // In-app Acrylic stays active in XAML islands. Its native blur
@@ -9448,7 +9598,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         // Text on a tinted lens reads against the tint blended onto the body.
         auto lensText=[&](Color tint) {
             auto mix=[&](BYTE channel) {
-                return uint32_t(std::lround((channel*tint.A+(dark?32:243)*(255-tint.A))/255.0));
+                return uint32_t(std::lround((channel*tint.A+kBodyFill[dark].R*(255-tint.A))/255.0));
             };
             return ForegroundColor(PixelLuminance(mix(tint.R)<<16|mix(tint.G)<<8|mix(tint.B))<0.179);
         };
@@ -9497,6 +9647,14 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 }
                 std::array<Color,3> backgrounds{},foregrounds{};
                 for(size_t state=0;state<3;++state) {
+                    if(contrast) {
+                        // Hover, press and the primary take the system Highlight pair, as the caption buttons do.
+                        bool lit=state>0 || primary;
+                        auto sys=[](int index){ COLORREF c=GetSysColor(index); return Color{255,GetRValue(c),GetGValue(c),GetBValue(c)}; };
+                        backgrounds[state]=lit?sys(COLOR_HIGHLIGHT):editor.systemColors.GetColorValue(UIColorType::Background);
+                        foregrounds[state]=lit?sys(COLOR_HIGHLIGHTTEXT):editor.systemColors.GetColorValue(UIColorType::Foreground);
+                        continue;
+                    }
                     BYTE shade=dark?(state==2?40:state==1?76:56):(state==2?206:state==1?218:234);
                     auto bg=Color{255,shade,shade,shade};
                     if(primary) {
@@ -9505,9 +9663,8 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                         bg.R=BYTE(bg.R*strength);bg.G=BYTE(bg.G*strength);bg.B=BYTE(bg.B*strength);
                     }
                     uint32_t rgb=(uint32_t(bg.R)<<16)|(uint32_t(bg.G)<<8)|bg.B;
-                    backgrounds[state]=contrast?editor.systemColors.GetColorValue(UIColorType::Background):bg;
-                    foregrounds[state]=contrast?editor.systemColors.GetColorValue(UIColorType::Foreground):
-                        ForegroundColor(PixelLuminance(rgb)<0.179);
+                    backgrounds[state]=bg;
+                    foregrounds[state]=ForegroundColor(PixelLuminance(rgb)<0.179);
                 }
                 localColor(button,Controls::Control::BackgroundProperty(),backgrounds[0]);
                 localColor(button,Controls::Control::ForegroundProperty(),foregrounds[0]);
@@ -9555,11 +9712,9 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 if(glassControls) {
                     localColor(control.input,Controls::Control::BackgroundProperty(),Color{});
                     localColor(control.input,Controls::Control::BorderBrushProperty(),Color{});
-                    control.input.CornerRadius({8,8,8,8});
-                    return;
+                    return; // The styles already round every control at 8; nothing to override.
                 }
-                for(auto const& property:{Controls::Control::BackgroundProperty(),Controls::Control::BorderBrushProperty(),
-                                          Controls::Control::CornerRadiusProperty()})
+                for(auto const& property:{Controls::Control::BackgroundProperty(),Controls::Control::BorderBrushProperty()})
                     control.input.ClearValue(property);
                 if(auto border=dropDownOf(control))
                     for(auto const& property:{Controls::Border::BackgroundProperty(),Controls::Border::BorderBrushProperty(),
@@ -9628,7 +9783,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 LONG((header.X + editor.header.ActualWidth())*scale),
                 LONG((header.Y + editor.header.ActualHeight())*scale)};
         }
-        if (contrast || !editor.root ||
+        if (!glass || !editor.root || // Solid path: high contrast, or Windows' Transparency effects off.
             !IsWindowVisible(editor.window) || IsIconic(editor.window)) {
             CloseEditorSurface(editor);
             return;
@@ -9694,7 +9849,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         lens.bodyMode = float(LiquidRenderer::BodyMode::Acrylic);
         lens.optics = ReadUiLiquidSettings(ui, scale);
         ApplyBorder(lens, ReadBorder(ui, L"ui.bodyBorder"), scale);
-        std::fill_n(lens.bodyMaterialTint, 3, dark ? 32.0f / 255 : 243.0f / 255);
+        std::fill_n(lens.bodyMaterialTint, 3, kBodyFill[dark].R / 255.0f);
         lens.lensRefraction = lens.optics.refraction;
         lens.lensBlend = LocalClamped(ui, L"ui.panelOpacity") / 100.0f;
         lens.alertTintOpacity = 1;
@@ -9755,18 +9910,20 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             auto mix = [t](BYTE a, BYTE b) { return BYTE(std::lround(std::lerp(float(a), float(b), t))); };
             return Color{mix(from.A, to.A), mix(from.R, to.R), mix(from.G, to.G), mix(from.B, to.B)};
         };
+        BOOL animate = TRUE; // Windows' animation effects: off, the press keeps every shape and only the fill changes.
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
         // A pressed control itself grows about its centre, and boundsOf brings its lens along.
         auto grow = [&](FrameworkElement const& element, float growth) {
-            float press = pressOf(element);
-            if (press > 0) {
+            float press = pressOf(element), shape = animate ? press : 0; // No size change with animation effects off.
+            if (shape > 0) {
                 auto transform = element.ReadLocalValue(UIElement::RenderTransformProperty()).try_as<Media::ScaleTransform>();
                 if (!transform) {
                     transform = Media::ScaleTransform();
                     element.RenderTransformOrigin({.5, .5});
                     element.RenderTransform(transform);
                 }
-                transform.ScaleX(1 + growth * press);
-                transform.ScaleY(1 + growth * press);
+                transform.ScaleX(1 + growth * shape);
+                transform.ScaleY(1 + growth * shape);
             }
             return press;
         };
@@ -9875,7 +10032,8 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             showNative(control, !glassy);
             if (!glassy) continue;
             auto part = boundsOf(control.lensPart);
-            float radius = part.Height / 2, press = pressOf(target);
+            // With animation effects off the knob keeps its shape; the fill change stays as the static cue.
+            float radius = part.Height / 2, press = pressOf(target), shape = animate ? press : 0;
             // Knobs are solid circles at rest and stretch into clear glass capsules while held, after the
             // kube.io switch and slider demos (held knob 1.24x the track height, thumb x1.667, fill alpha .1).
             BYTE knobAlpha = BYTE(std::lround(std::lerp(255.0f, 25.0f, press)));
@@ -9883,15 +10041,15 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 addRect({x - w / 2, part.Y + (part.Height - h) / 2, w, h}, {h / 2, h / 2, h / 2, h / 2}, 2, tint, true);
             };
             if (!toggle) {
-                float h = std::lerp(1.0f, 1.667f, press) * part.Height;
-                addKnob(part.X + part.Width / 2, h, std::lerp(h, 1.5f * h, press), tinted(knobAlpha));
+                float h = std::lerp(1.0f, 1.667f, shape) * part.Height;
+                addKnob(part.X + part.Width / 2, h, std::lerp(h, 1.5f * h, shape), tinted(knobAlpha));
                 continue;
             }
             float on = control.knob.Eased(), size = part.Height * .6f, inset = (part.Height - size) / 2;
-            float h = std::lerp(.6f, 1.25f, press) * part.Height;
+            float h = std::lerp(.6f, 1.25f, shape) * part.Height;
             BYTE off = dark ? 200 : 90;
             // Ahead of its pill, which would otherwise shade the knob's pixels first.
-            addKnob(part.X + inset + size / 2 + on * (part.Width - 2 * inset - size), h, std::lerp(h, 1.6f * h, press),
+            addKnob(part.X + inset + size / 2 + on * (part.Width - 2 * inset - size), h, std::lerp(h, 1.6f * h, shape),
                     blend({knobAlpha, off, off, off}, {knobAlpha, 255, 255, 255}, on));
             addRect(part, {radius, radius, radius, radius}, 2, blend(neutralTint, accentTint, on), true);
         }
@@ -9963,6 +10121,7 @@ void CreateEditorPreview(SettingsEditor& editor) {
         image.Source(PreviewAppIcon(factory.get(), paths[i].c_str()));
         image.Stretch(Media::Stretch::Uniform);
         Automation::AutomationProperties::SetName(image, names[i]);
+        Automation::AutomationProperties::SetAccessibilityView(image, Automation::Peers::AccessibilityView::Raw);
         preview.canvas.Children().Append(image);
         preview.appIcons.push_back(image);
     }
@@ -10300,9 +10459,7 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
         if (liquid)
             preview.material.Background(nullptr);
         else if (theme == DockTheme::Native)
-            preview.material.Background(Media::SolidColorBrush(
-                dark ? winrt::Windows::UI::Color{240, 32, 32, 32}
-                     : winrt::Windows::UI::Color{240, 243, 243, 243}));
+            preview.material.Background(Media::SolidColorBrush([dark] { auto fill = kBodyFill[dark]; fill.A = 240; return fill; }()));
         else
             preview.material.Background(GlassMaterial(theme != DockTheme::Glass, dark));
         float borderWidth = (liquid && !preview.unavailable) || clipped ? 0 : border.width;
@@ -12697,6 +12854,7 @@ struct ForegroundSampleResult {
 std::mutex g_foregroundResultsMutex;
 std::vector<std::unique_ptr<ForegroundSampleResult>> g_foregroundResults;
 uint64_t g_configurationGeneration{}; // Taskbar UI thread; workers copy request values.
+unsigned g_fadeDockRoots{}; // Taskbar UI thread: how many of the next roots fade their dock in (the ones Save & apply rebuilds).
 
 bool SampleRegionLuminance(uint32_t const* pixels, int width, int height,
                            RECT const& region, double& luminance) {
@@ -12873,6 +13031,7 @@ DWORD WINAPI ForegroundSampleWorker(void* raw) {
     return 0;
 }
 
+constexpr std::chrono::milliseconds kForegroundFadeMs{180}; // The adaptive text colour cross-fade.
 void SetForegroundColor(Root::ForegroundState& state, bool fade) {
     auto target = ForegroundColor(state.tone.light);
     try {
@@ -12888,9 +13047,11 @@ void SetForegroundColor(Root::ForegroundState& state, bool fade) {
             color.To(target);
             Duration duration;
             duration.Type = DurationType::TimeSpan;
-            duration.TimeSpan = winrt::Windows::Foundation::TimeSpan(
-                std::chrono::milliseconds(180));
+            duration.TimeSpan = winrt::Windows::Foundation::TimeSpan(kForegroundFadeMs);
             color.Duration(duration);
+            animation::CubicEase ease; // The same ease-out the editor and the lead use.
+            ease.EasingMode(animation::EasingMode::EaseOut);
+            color.EasingFunction(ease);
             animation::Storyboard storyboard;
             storyboard.Children().Append(color);
             animation::Storyboard::SetTarget(color, state.brush);
@@ -13547,6 +13708,7 @@ void RestoreDock(Root& root) {
     dock.originalClip = nullptr;
 }
 
+constexpr std::chrono::milliseconds kDockFadeDuration{150};
 bool PrepareDock(OwnedDock& dock, FrameworkElement background,
                  DockInsets insets, DockOutline const& silhouette) {
     if (dock.clip) {
@@ -13572,6 +13734,16 @@ bool PrepareDock(OwnedDock& dock, FrameworkElement background,
     dock.geometry = geometry;
     dock.outline = outline;
     visual.Clip(clip);
+    if (dock.fadeIn) {
+        // Save & apply tore the old dock down; this one appears, so 150 ms of opacity hides the cut. Opacity only,
+        // so it also runs with animation effects off; the liquid renderer's root is a child visual, so it fades too.
+        dock.fadeIn = false;
+        auto fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0, 0);
+        fade.InsertKeyFrame(1, 1, compositor.CreateCubicBezierEasingFunction({0.33f, 1.f}, {0.68f, 1.f}));
+        fade.Duration(kDockFadeDuration);
+        visual.StartAnimation(L"Opacity", fade);
+    }
     return true;
 }
 
@@ -14418,6 +14590,8 @@ LRESULT CALLBACK DispatchProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 (ClassIs(taskbar, L"Shell_TrayWnd") || ClassIs(taskbar, L"Shell_SecondaryTrayWnd")))
                 DiscoverExisting(taskbar);
         }
+        // The pass Save & apply asked for has run (nothing requeued): no later root fades its dock in.
+        if (g_pendingDiscovery.empty()) g_fadeDockRoots = 0;
         return 0;
     }
     if (message == kQueryTrayCatalogMessage) {
@@ -14573,6 +14747,10 @@ void WatchFrame(FrameworkElement frame) {
     root.layoutToken =
         frame.LayoutUpdated([weak](auto&&, auto&&) { OnLayout(weak,true); });
     root.subscribed = true;
+    if (g_fadeDockRoots) { // One of the docks Save & apply tore down comes back: it fades in, once.
+        root.dock.fadeIn = true;
+        --g_fadeDockRoots;
+    }
     try {
         g_roots.push_back(std::move(root));
     } catch (...) {
@@ -14818,6 +14996,9 @@ void ApplySavedSettings(HWND editor) {
             {
                 BusyScope busy;
                 ++g_configurationGeneration;
+                // A second apply before the discovery ran finds no roots; it must not zero the pending count.
+                g_fadeDockRoots = std::max(g_fadeDockRoots,
+                    unsigned(std::count_if(g_roots.begin(), g_roots.end(), [](Root const& r) { return !r.retired; })));
                 for (auto& root : g_roots) {
                     g_liquidHandoff.Hold(std::move(root.dock.liquid));
                     RetireRoot(root);
