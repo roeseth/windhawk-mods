@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.4.13
+// @version         0.4.14
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -211,7 +211,7 @@ the mod off and on in Windhawk after editing the file outside the GUI, or use
 To reset all settings, remove the file and turn the mod off and on in Windhawk.
 Opening the editor never overwrites an existing file.
 
-Expert optics are grouped behind disclosure controls. **Preview Liquid glass**
+Expert optics and the highlight's motion values are grouped behind disclosure controls. **Preview Liquid glass**
 changes only the draft theme; Save & apply still controls when the taskbar changes.
 Invalid numbers and colors show an inline explanation while the preview keeps
 the last valid value. The window adapts to Windows text size, using a shorter
@@ -224,6 +224,20 @@ Windows' hover and active fills and steps up while hovered and pressed; the
 app-button outline is hidden. Attention fills, click targets and Windows'
 animations stay native. With it off, highlights keep Windows' native colors,
 brush transparency and animations.
+
+**Liquid highlight**, on by default, replaces the hovered button's or tray
+item's own highlight with one that travels between them. Under Liquid glass it
+is a glass lens inside the dock, carrying the dock's refraction and lighting
+with the elevation border as its rim, and a small blob follows the pointer and
+merges into the lens like liquid; both fade when the pointer leaves the dock.
+Under Glass and Frosted glass the same plate travels as a flat fill with the
+1-DIP border, without the blob. The hovered item's hit target and attention
+animation stay native. **Highlight motion** holds the expert values: Blob size,
+Spring stiffness, Spring damping and Jump distance; past that many button
+widths the highlight fades out and reappears instead of travelling. Windows
+animation settings apply: with animation effects off the highlight appears in
+place. The Windows theme and high contrast keep the elevation highlight where
+it is.
 
 **Button corner radius** and **Button vertical padding** shape every app-button
 plate, including grouped-window backgrounds. **Tray icons → Tray highlights** has
@@ -371,6 +385,7 @@ setting.
 
 using namespace winrt::Windows::UI::Xaml;
 using winrt::Windows::Foundation::Size;
+using winrt::Windows::Foundation::Numerics::float2;
 using winrt::Windows::Foundation::Numerics::float3;
 using winrt::Windows::Foundation::Numerics::float4;
 using namespace winrt::Windows::UI::Composition;
@@ -442,6 +457,12 @@ constexpr size_t kMaxButtonLenses = UW_BUTTON_LENS_CAP;
 // An outline's corners over all its polygons: Separate Edge arc with inner arcs needs eight per bar.
 #define UW_DOCK_CORNER_CAP 16
 constexpr size_t kMaxDockCorners = UW_DOCK_CORNER_CAP;
+// The elevation border's alpha bytes (Tray Agenda's gradient), as the compositor plate and the shader's hover-lens rim
+// read them: one source, so the two rims cannot drift. Byte values, divided by 255 in HLSL.
+#define UW_ELEVATION_LIGHT_TOP 8
+#define UW_ELEVATION_LIGHT_BOTTOM 16
+#define UW_ELEVATION_DARK_TOP 40
+#define UW_ELEVATION_DARK_BOTTOM 10
 constexpr wchar_t kWindowClass[] = L"Windhawk.BetterUltrawideTaskbar.2";
 std::atomic<bool> g_stopping{};
 std::atomic<unsigned> g_active{};
@@ -473,6 +494,10 @@ double g_buttonVerticalPadding{4};
 double g_trayHighlightPadding{8},g_trayHighlightRadius{12};
 double g_dockEdgeDistance{4};
 bool g_buttonElevation{true};
+bool g_buttonHighlight{true};
+// The travelling highlight's motion: Framer's rect spring (150/20, mass 1), the blob's size as a share of the plate's
+// height, and how many button widths it travels before it jumps instead.
+struct HighlightTuning { float stiffness{150}, damping{20}, jumpWidths{2}, blobSize{0.25f}; } g_highlightTuning;
 bool g_grayscaleTrayIcons{};
 struct TrayIconFiles {
     std::wstring light, dark;
@@ -746,6 +771,19 @@ constexpr SettingField kSettingFields[]{
     SettingField{L"button.elevation", L"Elevated highlights", SettingKind::Toggle, 0, 1}.Opens(L"Buttons")
         .Help(L"App buttons and tray items get a flat fill under a 1-DIP border that fades from top to bottom while hovered, "
               L"pressed or in the foreground, in place of Windows' plates. Works with every dock theme; off in high contrast."),
+    SettingField{L"button.highlight", L"Liquid highlight", SettingKind::Toggle, 0, 1}
+        .Help(L"One highlight travels between the button and the tray item under the pointer. Under Liquid glass it is "
+              L"a glass lens with a small blob at the pointer; under Glass and Frosted glass a plain plate. Off under the "
+              L"Windows theme and in high contrast. Windows animation settings apply."),
+    SettingField{L"highlight.blobSize", L"Blob size (% of button height)", SettingKind::Number, 0, 25, 5, 100}
+        .Opens(L"Highlight motion").Needs(L"button.highlight").Needs(L"theme", L"liquid")
+        .Help(L"Diameter of the pointer blob under Liquid glass, as a share of the button's height."),
+    SettingField{L"highlight.stiffness", L"Spring stiffness", SettingKind::Number, 0, 150, 10, 1000}.Needs(L"button.highlight")
+        .Help(L"How hard the highlight is pulled toward the hovered button. Higher arrives faster."),
+    SettingField{L"highlight.damping", L"Spring damping", SettingKind::Number, 0, 20, 1, 200}.Needs(L"button.highlight")
+        .Help(L"How quickly the motion settles. Lower overshoots; higher glides to a stop."),
+    SettingField{L"highlight.jumpWidths", L"Jump distance (button widths)", SettingKind::Number, 0, 2, 1, 10}.Needs(L"button.highlight")
+        .Help(L"Past this many button widths the highlight fades out and reappears at the new button instead of travelling."),
     SettingField{L"tray.highlightPadding", L"Highlight vertical padding (DIP)", SettingKind::Number, 2, 8, 0, 100}
         .Opens(L"Tray highlights"),
     {L"tray.highlightRadius", L"Highlight corner radius (DIP)", SettingKind::Number, 2, 12, 0, 100},
@@ -1150,7 +1188,7 @@ std::string SettingsDocument(settingsjson::JsonObject const& settings, bool incl
         "# Settings for Windows 11 Better Ultrawide Taskbar.\n"
         "# The settings editor saves and applies changes. Missing values use built-in defaults.\n"
         "schemaVersion = 1\n";
-    for (auto group : {"", "button", "liquid", "tray", "adaptive", "ui"}) {
+    for (auto group : {"", "button", "highlight", "liquid", "tray", "adaptive", "ui"}) {
         if (!includeUi && std::string_view(group) == "ui") continue;
         std::string prefix = *group ? std::string(group) + "." : "";
         document += "\n[settings" + (*group ? std::string(".") + group : "") + "]\n";
@@ -1893,15 +1931,34 @@ struct GlassShadow;
 // Owned by the XAML host, so handlers are detached on its UI thread.
 struct GlassPointerBinding {
     UIElement source{nullptr};
-    winrt::Windows::Foundation::IInspectable handler{nullptr}, cancelled{nullptr};
+    winrt::Windows::Foundation::IInspectable handler{nullptr}, exited{nullptr}, cancelled{nullptr};
     GlassPointerBinding(UIElement const& source, FrameworkElement const& reference,
                         std::shared_ptr<LiquidRenderer> const& renderer);
     ~GlassPointerBinding() {
         if (source && handler) {
             try {
                 source.RemoveHandler(UIElement::PointerMovedEvent(), handler);
-                source.RemoveHandler(UIElement::PointerExitedEvent(), handler);
+                source.RemoveHandler(UIElement::PointerExitedEvent(), exited);
                 source.RemoveHandler(UIElement::PointerCanceledEvent(), cancelled);
+            } catch (...) {}
+        }
+    }
+};
+// Whether the pointer is over the taskbar, for the travelling highlight: its plate yields to the hovered plate's own
+// fill only once the pointer has left, a visual state that still says hovered counts for nothing while the pointer
+// is away, and under Glass and Frosted nothing else observes the pointer. The handlers sit on the frame's parent,
+// which holds the buttons and the tray. Keyed by the taskbar: a Root moves in its vector.
+struct DockPointerBinding {
+    UIElement source{nullptr};
+    winrt::Windows::Foundation::IInspectable moved{nullptr}, exited{nullptr};
+    DockPointerBinding(UIElement const& source, HWND taskbar);
+    ~DockPointerBinding() {
+        if (source && moved) {
+            try {
+                source.RemoveHandler(UIElement::PointerMovedEvent(), moved);
+                source.RemoveHandler(UIElement::PointerEnteredEvent(), moved);
+                source.RemoveHandler(UIElement::PointerExitedEvent(), exited);
+                source.RemoveHandler(UIElement::PointerCanceledEvent(), exited);
             } catch (...) {}
         }
     }
@@ -3595,7 +3652,8 @@ void CreateEditorContent(SettingsEditor& editor) {
         if (section) {
             fields=containers[field.page];
             disclosures[field.page]=nullptr;
-            if((field.page==1 && i!=FieldIndex(L"liquid.preset")) || (field.page==3 && i!=FieldIndex(L"ui.bodyBorder"))) {
+            if((field.page==1 && i!=FieldIndex(L"liquid.preset")) || (field.page==3 && i!=FieldIndex(L"ui.bodyBorder")) ||
+               (field.page==0 && i==FieldIndex(L"highlight.blobSize"))) {  // The highlight's expert rows fold away.
                 EditorSection group;
                 group.page=field.page;group.title=section;
                 group.header=Controls::Primitives::ToggleButton();
@@ -4565,7 +4623,9 @@ constexpr winrt::Windows::UI::Color kButtonAttentionTint{255,232,72,68};
 // Tray Agenda's elevated highlight (tray-agenda.wh.cpp 4110-4116): a flat white fill under a 1-DIP border that fades
 // from top to bottom. Its hover alpha is our rest step; hover and pressed add the same offsets in both themes.
 constexpr uint8_t kElevationFillAlpha[2][3]{{0x99,0xA2,0xAC},{0x0F,0x18,0x22}};  // [dark][rest,hover,pressed]
-constexpr winrt::Windows::UI::Color kElevationBorder[2][2]{{{0x08,0,0,0},{0x10,0,0,0}},{{0x28,255,255,255},{0x0A,255,255,255}}};  // [dark][top,bottom]
+constexpr winrt::Windows::UI::Color kElevationBorder[2][2]{  // [dark][top,bottom]; the shader's hover-lens rim reads the same macros.
+    {{UW_ELEVATION_LIGHT_TOP,0,0,0},{UW_ELEVATION_LIGHT_BOTTOM,0,0,0}},
+    {{UW_ELEVATION_DARK_TOP,255,255,255},{UW_ELEVATION_DARK_BOTTOM,255,255,255}}};
 constexpr std::chrono::milliseconds kElevationFade{83};  // Tray Agenda's fill transition (tray-agenda.wh.cpp 4193).
 
 // What a button's visual state groups say about it. Pressed counts as hovered, so a plate holds through a click.
@@ -5903,7 +5963,18 @@ struct OwnedDock {
     Media::Brush material{nullptr};
     Media::SolidColorBrush transparentStroke{nullptr};
     ShapeVisual highlights{nullptr};
+    ContainerVisual glassLayer{nullptr};  // Hosts the highlights and, under Glass and Frosted, the travelling plate.
     Visual attachedVisual{nullptr};
+    // The travelling highlight under Glass and Frosted: the elevation fill and border as one shape, its edges sprung.
+    struct HoverPlate {
+        ShapeVisual visual{nullptr};
+        CompositionRoundedRectangleGeometry geometry{nullptr};
+        CompositionPropertySet edges{nullptr};  // left, right, top, bottom in the dock background's DIP.
+        CompositionColorBrush fill{nullptr};
+        ElementTheme theme{};
+        float target[4]{};  // The edges' last targets.
+        bool placed{}, shown{};
+    } hoverPlate;
     std::shared_ptr<LiquidRenderer> liquid;
     std::shared_ptr<GlassShadow> shadow;
     ElementTheme materialTheme{};
@@ -6007,6 +6078,12 @@ struct Root {
     OwnedTranslation trayTranslation;
     OwnedDock dock;
     std::unique_ptr<GlassPointerBinding> glassPointer;
+    // The plate under the pointer, or the last one: the travelling highlight's target. `live` is whether a plate is
+    // hovered now; the plate stays so the highlight can rest in a gap and fade from where it was.
+    struct Hover { Controls::Border plate{nullptr}; uintptr_t owner{}; bool tray{}, attention{}, pressed{}, live{}; } hover;
+    bool pointerOver{};  // The pointer is over the taskbar (DockPointerBinding), for the highlight's resting rule.
+    bool pointerOverCommitted{};  // What the last highlight commit saw, so a change of presence recommits.
+    std::unique_ptr<DockPointerBinding> hoverPointer;
     bool blocked{};
     unsigned refreshFailures{};  // Consecutive retryable failures.
     bool fallbackReported{};
@@ -6529,6 +6606,17 @@ float ellipticalDistanceForCorners(float2 p, float2 size, float4 radiiX,
 float intersectedDistance(float2 pixel, float4 nativeRect,
                           float4 nativeRadiiX, float nativeYOverX,
                           float4 clipRect, float2 clipRadius, bool continuous) {
+    if (nativeYOverX < 0) { // The hover lens: its clip united with the pointer blob, nativeRect = (x, y, radius, goo).
+        if (clipRect.z <= 0 || clipRect.w <= 0) return 1e6; // Nothing to draw (the blob alone with animation effects off).
+        float4 hoverRadiiX = clipRadius.x;
+        float4 hoverRadiiY = clipRadius.y;
+        float d = ellipticalDistanceForCorners(pixel - clipRect.xy, clipRect.zw, hoverRadiiX, hoverRadiiY);
+        if (nativeRect.z <= 0) return d;
+        float blob = length(pixel - nativeRect.xy) - nativeRect.z;
+        float k = max(nativeRect.w, 0.5); // The gooey threshold: a neck forms where the shapes come within k pixels.
+        float h = saturate(0.5 + 0.5 * (blob - d) / k);
+        return lerp(blob, d, h) - k * h * (1 - h); // Polynomial smooth minimum.
+    }
     float nativeDistance = continuous ? continuousDistanceFor(
         pixel - nativeRect.xy, nativeRect.zw, cornerValue(pixel - nativeRect.xy, nativeRadiiX)) :
         ellipticalDistanceForCorners(
@@ -6840,6 +6928,15 @@ float4 shadePixel(float2 pixel) {
         float2 itemPoint = pixel - clipRect.xy;
         buttonColor += glassLighting(item, pixel, itemPoint, clipRect.zw, itemFresnel);
         buttonColor = lerp(buttonColor, 1, itemFresnel * 0.2);
+        if (shapeParams.x < 0) { // The elevation border is the hover lens's rim: one DIP inside, fading top to bottom.
+            float px = max(lensFades[i].w, 1);
+            float band = smoothstep(-1.5 * px, -0.5 * px, item.distance) * (1 - smoothstep(-0.5, 0.5, item.distance));
+            float t = saturate((pixel.y - (clipRect.y - clipRect.w)) / max(2 * clipRect.w, 1));
+            bool dark = lensFades[i].z > 0.5;
+            float alpha = lerp(dark ? ELEVATION_DARK_TOP : ELEVATION_LIGHT_TOP,
+                               dark ? ELEVATION_DARK_BOTTOM : ELEVATION_LIGHT_BOTTOM, t) / 255.0;
+            buttonColor = lerp(buttonColor, dark ? 1 : 0, band * alpha);
+        }
         coverage = itemMask * (shapeParams.w == 2 ? 1 : lensBlend) * nativeOpacity;
         break;
     }
@@ -6950,6 +7047,10 @@ float4 ps(VertexOutput input) : SV_Target {
             winrt::com_ptr<ID3DBlob> code;
             D3D_SHADER_MACRO macros[]{
                 {"BUTTON_LENS_CAP", UW_STRINGIZE(UW_BUTTON_LENS_CAP)},
+                {"ELEVATION_LIGHT_TOP", UW_STRINGIZE(UW_ELEVATION_LIGHT_TOP)},
+                {"ELEVATION_LIGHT_BOTTOM", UW_STRINGIZE(UW_ELEVATION_LIGHT_BOTTOM)},
+                {"ELEVATION_DARK_TOP", UW_STRINGIZE(UW_ELEVATION_DARK_TOP)},
+                {"ELEVATION_DARK_BOTTOM", UW_STRINGIZE(UW_ELEVATION_DARK_BOTTOM)},
                 {nullptr, nullptr}};
             winrt::check_hresult(D3DCompile(
                 kShader, sizeof(kShader) - 1, "liquid-glass", macros,
@@ -6984,6 +7085,15 @@ float4 ps(VertexOutput input) : SV_Target {
     float motionSampleSeconds{1.0f / 60};
     bool motionActive{};
     bool effectsAnimating{}, pointerActive{};
+    // The hover lens (lens 0 with lensShapeParams.x below 0): its edges and the pointer blob, sprung per present.
+    struct {
+        float edge[4]{}, speed[4]{};  // left, right, top, bottom, output pixels.
+        float blobX{}, blobY{}, blobVx{}, blobVy{}, opacity{}, fadeMs{200};
+        int lead{-1};  // The edge running ahead: 0 left, 1 right.
+        bool placed{}, blobSeated{};
+    } hover;
+    HighlightTuning tuning{};
+    float effectDt{16};  // The last present's step, ms.
     float glintActive{}; // Pointer presence the shader sees: snaps to 1 on entry, settles out after the pointer leaves.
     BOOL effectsAllowed{TRUE};
     float pointerX{}, pointerY{}, velocityX{}, velocityY{};
@@ -7497,7 +7607,8 @@ float4 ps(VertexOutput input) : SV_Target {
             if (a.center[axis] != b.center[axis] ||
                 a.halfSize[axis] != b.halfSize[axis])
                 return false;
-        for (uint32_t i = 0; i < a.lensCount; ++i) {
+        // The hover lens moves by its own springs, never by native motion: the follower leaves it alone.
+        for (uint32_t i = HoverLens(a) ? 1 : 0; i < a.lensCount; ++i) {
             for (int component = 0; component < 4; ++component)
                 if (a.lensRects[i][component] != b.lensRects[i][component] ||
                     a.lensRadii[i][component] != b.lensRadii[i][component] ||
@@ -7526,7 +7637,7 @@ float4 ps(VertexOutput input) : SV_Target {
             output.halfSize[axis] = std::max(
                 1.0f, predict(base.halfSize[axis], velocity.halfSize[axis]));
         }
-        for (uint32_t i = 0; i < output.lensCount; ++i) {
+        for (uint32_t i = HoverLens(output) ? 1 : 0; i < output.lensCount; ++i) {
             for (int component = 0; component < 4; ++component) {
                 output.lensRects[i][component] = predict(
                     base.lensRects[i][component],
@@ -7614,7 +7725,7 @@ float4 ps(VertexOutput input) : SV_Target {
                              current.halfSize[axis],
                              previousVelocity.halfSize[axis]);
             }
-            for (uint32_t i = 0; i < newLens.lensCount; ++i) {
+            for (uint32_t i = HoverLens(newLens) ? 1 : 0; i < newLens.lensCount; ++i) {
                 for (int component = 0; component < 4; ++component) {
                     motionVelocity.lensRects[i][component] = velocity(
                         motionObserved.lensRects[i][component],
@@ -7783,7 +7894,7 @@ float4 ps(VertexOutput input) : SV_Target {
 
     void SetPointer(float x, float y, bool active) noexcept {
         std::lock_guard lock(mutex);
-        if (!running || (lens.optics.fluidStrength <= 0 && lens.optics.glintMode != 2)) return;
+        if (!running || (lens.optics.fluidStrength <= 0 && lens.optics.glintMode != 2 && !HoverLens(lens))) return;
         if (!std::isfinite(x) || !std::isfinite(y)) { x = y = 0; active = false; }
         auto now = std::chrono::steady_clock::now();
         if (!effectsAllowed && now - preferenceAt < std::chrono::seconds(1)) return;
@@ -7807,6 +7918,7 @@ float4 ps(VertexOutput input) : SV_Target {
         float dt = effectAt.time_since_epoch().count() ?
             std::min(50.0f, std::chrono::duration<float, std::milli>(now - effectAt).count()) : 16;
         effectAt = now;
+        effectDt = dt;
         auto const& settings = output.optics;
         effectsAnimating = false;
         if (!effectsAllowed || (settings.fluidStrength <= 0 && settings.glintMode <= 0)) {
@@ -7841,6 +7953,95 @@ float4 ps(VertexOutput input) : SV_Target {
         effectsAnimating = (settings.glintMode == 1 && settings.glintStrength > 0) ||
             fluidDx != 0 || fluidDy != 0 ||
             (settings.glintMode == 2 && settings.glintStrength > 0 && glintActive > 0 && !pointerActive);
+    }
+
+    // Lens 0 is the travelling highlight when its shape marker (native y over x) is below 0.
+    static bool HoverLens(LensConstants const& l) { return l.lensCount && l.lensShapeParams[0][0] < 0; }
+
+    void SetHighlightTuning(HighlightTuning value) noexcept {
+        std::lock_guard lock(mutex);
+        tuning = value;
+    }
+
+    // The hover lens per present, after the probe has corrected lens 0 to the plate's place: the lens's edges spring
+    // toward that rect (Framer's constants, the leading edge at twice the stiffness), the blob toward the pointer, and
+    // its opacity toward shown; past the jump distance the rect teleports and fades in. The rect leaves through
+    // lensRects, the blob through the native-rect slot the shader unites it from, and the fade multiplies the plate's
+    // own opacity the probe wrote. With animation effects off the rect snaps and the blob stays hidden.
+    void StepHoverLocked(LensConstants& out) {
+        if (!HoverLens(out)) { hover = {}; return; }
+        auto& rect = out.lensRects[0];
+        // No plate (a zero-width clip): the blob alone, sized from the half height the clip slot carries.
+        bool blobOnly = rect[2] <= 0;
+        float halfHeight = rect[3];
+        float target[4]{rect[0] - rect[2], rect[0] + rect[2], rect[1] - rect[3], rect[1] + rect[3]};
+        bool hovered = !blobOnly && out.lensFades[0][1] > 0.5f;
+        bool over = pointerActive && std::abs(pointerX - out.center[0]) <= out.halfSize[0] &&
+                    std::abs(pointerY - out.center[1]) <= out.halfSize[1];
+        if (!hover.blobSeated) {
+            hover.blobX = pointerActive ? pointerX : rect[0];
+            hover.blobY = pointerActive ? pointerY : rect[1];
+            hover.blobSeated = true;
+        }
+        float width = std::max(1.f, target[1] - target[0]);
+        float currentCenter = (hover.edge[0] + hover.edge[1]) / 2;
+        bool jump = !blobOnly && hover.placed && std::abs(rect[0] - currentCenter) > tuning.jumpWidths * width;
+        bool snap = blobOnly || !hover.placed || !effectsAllowed || jump;
+        if (jump || (snap && !blobOnly && !hover.placed))  // A placement, not the per-present spring.
+            Wh_Log(L"[UWLENS] %ls to %.1f,%.1f %.1fx%.1f from %.1f effects=%d probe=%d/%d pointer=%.1f,%.1f active=%d",
+                   jump ? L"jump" : L"snap", rect[0], rect[1], rect[2], rect[3], currentCenter, effectsAllowed,
+                   lensProbes[0].tag, sampledLensTags[0], pointerX, pointerY, pointerActive);
+        if (snap) {
+            std::copy_n(target, 4, hover.edge);
+            std::fill_n(hover.speed, 4, 0.f);
+            hover.lead = -1;
+            if (jump) { hover.opacity = 0; hover.fadeMs = 150; }
+        } else if (std::abs(rect[0] - currentCenter) > 0.5f) {
+            hover.lead = rect[0] > currentCenter ? 1 : 0;
+        }
+        hover.placed = !blobOnly;  // The next plate after the blob alone is a first placement: no travel from nowhere.
+        for (float left = effectDt; left > 0; left -= 4) {  // Semi-implicit Euler in 4 ms steps: stable to k 1000.
+            float h = std::min(left, 4.f) * .001f;
+            if (!snap) for (int e = 0; e < 4; ++e) {
+                float k = tuning.stiffness, c = tuning.damping;
+                if (e == hover.lead) { k *= 2; c *= 1.41421f; }  // Twice the stiffness at the same damping ratio.
+                hover.speed[e] += (k * (target[e] - hover.edge[e]) - c * hover.speed[e]) * h;
+                hover.edge[e] += hover.speed[e] * h;
+            }
+            if (pointerActive) {  // Framer's blob: 500 / 30 at mass 0.5.
+                hover.blobVx += (500 * (pointerX - hover.blobX) - 30 * hover.blobVx) / .5f * h;
+                hover.blobVy += (500 * (pointerY - hover.blobY) - 30 * hover.blobVy) / .5f * h;
+                hover.blobX += hover.blobVx * h;
+                hover.blobY += hover.blobVy * h;
+            }
+        }
+        float radius = effectsAllowed ? tuning.blobSize * halfHeight : 0;  // The blob's diameter as a share of the height.
+        bool shown = blobOnly ? over && radius > 0 : hovered || over;
+        float step = effectDt / std::max(hover.fadeMs, 1.f);
+        hover.opacity = std::clamp(hover.opacity + (shown ? step : -step), 0.f, 1.f);
+        if (hover.opacity >= 1 || !shown) hover.fadeMs = 200;
+        out.lensNativeRects[0][0] = hover.blobX;
+        out.lensNativeRects[0][1] = hover.blobY;
+        if (blobOnly) {
+            // The lens is the blob itself: a circle in the clip slot, so the shader measures depth, refraction and the
+            // rim from it, and no second blob to unite with.
+            rect[0] = hover.blobX; rect[1] = hover.blobY; rect[2] = rect[3] = radius;
+            out.lensShapeParams[0][1] = out.lensShapeParams[0][2] = radius;
+            out.lensNativeRects[0][2] = out.lensNativeRects[0][3] = 0;
+        } else {
+            rect[0] = (hover.edge[0] + hover.edge[1]) / 2;
+            rect[1] = (hover.edge[2] + hover.edge[3]) / 2;
+            rect[2] = std::max(0.f, (hover.edge[1] - hover.edge[0]) / 2);
+            rect[3] = std::max(0.f, (hover.edge[3] - hover.edge[2]) / 2);
+            out.lensNativeRects[0][2] = radius;
+            out.lensNativeRects[0][3] = radius;
+        }
+        out.lensFades[0][0] = 1 - hover.opacity * (1 - std::clamp(out.lensFades[0][0], 0.f, 1.f));
+        bool moving = false;
+        if (!blobOnly) for (int e = 0; e < 4; ++e)
+            moving |= std::abs(hover.speed[e]) > 1 || std::abs(hover.edge[e] - target[e]) > .05f;
+        moving |= pointerActive && (std::abs(hover.blobVx) > 1 || std::abs(hover.blobVy) > 1);
+        effectsAnimating |= moving || (shown ? hover.opacity < 1 : hover.opacity > 0);
     }
 
     void SetMotionActive(bool active) noexcept {
@@ -8701,6 +8902,7 @@ float4 ps(VertexOutput input) : SV_Target {
                     presentLens.lensFades[i][0] = 1 - sampledLensOpacity[i];
                 }
         }
+        StepHoverLocked(presentLens);
         drawGlass(backTarget.get(),presentLens,panelInput,blurredView,full);
         // Visibility can change after the latency wait. Never block with the
         // renderer mutex held while the UI thread is minimizing or closing it.
@@ -8949,27 +9151,57 @@ GlassPointerBinding::GlassPointerBinding(UIElement const& element, FrameworkElem
                                         std::shared_ptr<LiquidRenderer> const& renderer)
     : source(element) {
     auto weakElement = winrt::make_weak(reference);
-    handler = winrt::box_value(Input::PointerEventHandler([weakElement, weak = std::weak_ptr<LiquidRenderer>(renderer)]
-        (auto const&, Input::PointerRoutedEventArgs const& args) {
-        try {
-            auto target = weak.lock(); auto relative = weakElement.get();
-            if (!target || !relative || relative.ActualWidth() <= 0 || relative.ActualHeight() <= 0) return;
-            auto point = args.GetCurrentPoint(relative);
-            auto p = point.Position();
-            float x = float(p.X / relative.ActualWidth()), y = float(p.Y / relative.ActualHeight());
-            bool active = x >= 0 && x <= 1 && y >= 0 && y <= 1 &&
-                (point.PointerDevice().PointerDeviceType() == winrt::Windows::Devices::Input::PointerDeviceType::Mouse ||
-                 point.IsInContact());
-            target->SetPointer(x, y, active);
-        } catch (...) {}
-    }));
+    // The exit keeps its position (the glint and the blob settle where the pointer left) but never counts as present:
+    // an exit raised from the window's mouse-leave reports the last position inside, which would hold the highlight.
+    auto track = [weakElement, weak = std::weak_ptr<LiquidRenderer>(renderer)](bool exit) {
+        return winrt::box_value(Input::PointerEventHandler([weakElement, weak, exit]
+            (auto const&, Input::PointerRoutedEventArgs const& args) {
+            try {
+                auto target = weak.lock(); auto relative = weakElement.get();
+                if (!target || !relative || relative.ActualWidth() <= 0 || relative.ActualHeight() <= 0) return;
+                auto point = args.GetCurrentPoint(relative);
+                auto p = point.Position();
+                float x = float(p.X / relative.ActualWidth()), y = float(p.Y / relative.ActualHeight());
+                bool active = !exit && x >= 0 && x <= 1 && y >= 0 && y <= 1 &&
+                    (point.PointerDevice().PointerDeviceType() == winrt::Windows::Devices::Input::PointerDeviceType::Mouse ||
+                     point.IsInContact());
+                target->SetPointer(x, y, active);
+            } catch (...) {}
+        }));
+    };
+    handler = track(false);
+    exited = track(true);
     cancelled = winrt::box_value(Input::PointerEventHandler(
         [weak = std::weak_ptr<LiquidRenderer>(renderer)](auto const&, auto const&) {
             if (auto target = weak.lock()) target->SetPointer(0, 0, false);
         }));
     source.AddHandler(UIElement::PointerMovedEvent(), handler, true);
-    source.AddHandler(UIElement::PointerExitedEvent(), handler, true);
+    source.AddHandler(UIElement::PointerExitedEvent(), exited, true);
     source.AddHandler(UIElement::PointerCanceledEvent(), cancelled, true);
+}
+
+// A change of the pointer's presence asks for one item-state refresh of the highlighted owner, which recommits the
+// highlight (shown and covering, or fading with the plate's own fill back).
+DockPointerBinding::DockPointerBinding(UIElement const& element, HWND taskbar) : source(element) {
+    auto find = [taskbar]() -> Root* {
+        auto root = std::find_if(g_roots.begin(), g_roots.end(),
+                                 [&](auto const& r) { return !r.retired && r.taskbar == taskbar; });
+        return root == g_roots.end() ? nullptr : &*root;
+    };
+    auto set = [find](bool over) {
+        try {
+            auto root = find();
+            if (!root || root->pointerOver == over) return;
+            root->pointerOver = over;
+            if (root->hover.plate) RequestItemStateRefresh(root->hover.owner);
+        } catch (...) {}
+    };
+    moved = winrt::box_value(Input::PointerEventHandler([set](auto const&, auto const&) { set(true); }));
+    exited = winrt::box_value(Input::PointerEventHandler([set](auto const&, auto const&) { set(false); }));
+    source.AddHandler(UIElement::PointerMovedEvent(), moved, true);
+    source.AddHandler(UIElement::PointerEnteredEvent(), moved, true);
+    source.AddHandler(UIElement::PointerExitedEvent(), exited, true);
+    source.AddHandler(UIElement::PointerCanceledEvent(), exited, true);
 }
 
 double PixelLuminance(uint32_t pixel);
@@ -9868,6 +10100,11 @@ void ApplyPreviewButtonAppearance(SettingsEditor& editor) {
     bool contrast=HighContrastActive();
     bool dark=editor.content.RequestedTheme()==ElementTheme::Dark;
     bool elevated=!contrast && editor.controls[FieldIndex(L"button.elevation")].input.as<Controls::ToggleSwitch>().IsOn();
+    auto theme=contrast?DockTheme::Native:
+        static_cast<DockTheme>(editor.controls[FieldIndex(L"theme")].input.as<Controls::ComboBox>().SelectedIndex());
+    // Under Liquid the hovered sample's highlight is the preview renderer's lens; the sample itself paints nothing.
+    bool lensed=theme==DockTheme::Liquid && preview.renderer && !preview.unavailable &&
+        editor.controls[FieldIndex(L"button.highlight")].input.as<Controls::ToggleSwitch>().IsOn();
     auto colors=elevated?std::array{kElevationBorder[dark][0],kElevationBorder[dark][1]}:ButtonRimColors(dark);
     if(contrast) {
         auto color=GetSysColor(COLOR_HIGHLIGHTTEXT);
@@ -9875,14 +10112,14 @@ void ApplyPreviewButtonAppearance(SettingsEditor& editor) {
     }
     for(size_t i=0;i<preview.buttons.size();++i) {
         auto button=preview.buttons[i];
-        bool attention=i==3,visible=i==1 || attention;
+        bool attention=i==3,visible=i==1 || attention,covered=lensed && i==1;
         if(button.Opacity()!=(visible?1.0:0.0)) button.Opacity(visible?1:0);
         // The hovered sample takes the hover step; the attention sample keeps the alert fill under our border.
-        auto color=attention && !contrast?kButtonAttentionTint:
+        auto color=covered?winrt::Windows::UI::Color{0,255,255,255}:attention && !contrast?kButtonAttentionTint:
             elevated?ElevationFill(dark,{.hovered=true}):PreviewHighlightColor(dark,contrast);
         auto brush=button.Background().try_as<Media::SolidColorBrush>();
         if(!brush || brush.Color()!=color) button.Background(Media::SolidColorBrush(color));
-        Thickness thickness{1,1,1,1};
+        Thickness thickness=covered?Thickness{}:Thickness{1,1,1,1};
         if(button.BorderThickness()!=thickness) button.BorderThickness(thickness);
         auto rim=button.BorderBrush().try_as<Media::LinearGradientBrush>();
         if(!rim || rim.GradientStops().Size()!=2 ||
@@ -10025,6 +10262,21 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
             }
             auto lens = DockLens(left, y, dockWidth, dockHeight, radius, outline, border,
                                  ReadLiquidSettings(EditorPageValues(editor, 1)), 1);
+            if (toggle(FieldIndex(L"button.highlight"))) {  // The hovered sample's lens, at rest, without a blob.
+                auto sample = preview.buttons[1];
+                float cx = float(Controls::Canvas::GetLeft(sample) + buttonWidth / 2), cy = float(y + padding + buttonHeight / 2);
+                float corner = float(ButtonClipRadius(buttonWidth, buttonHeight, buttonCorner));
+                auto index = StoreLens(lens, {-1e4f, -1e4f, 0, 0}, {cx, cy, float(buttonWidth / 2), float(buttonHeight / 2)},
+                                       {corner, corner, corner, corner}, {-1.f, corner, corner, 0},
+                                       {kButtonAttentionTint.R / 255.0f, kButtonAttentionTint.G / 255.0f,
+                                        kButtonAttentionTint.B / 255.0f, 0}, 0.f);
+                lens.lensFades[index][1] = 1;
+                lens.lensFades[index][2] = dark ? 1.f : 0.f;
+                lens.lensFades[index][3] = 1;
+            }
+            preview.renderer->SetHighlightTuning({float(number(FieldIndex(L"highlight.stiffness"))),
+                                                  float(number(FieldIndex(L"highlight.damping"))),
+                                                  float(number(FieldIndex(L"highlight.jumpWidths"))), 0});
             if (lens.optics.shadowOpacity > 0) {
                 auto compositor = Hosting::ElementCompositionPreview::GetElementVisual(
                     preview.liquidHost).Compositor();
@@ -10290,6 +10542,10 @@ void EndLiquidMotionBatch(CompositionScopedBatch const& batch) noexcept {
 #undef UW_STRINGIZE_IMPL
 #undef UW_BUTTON_LENS_CAP
 #undef UW_DOCK_CORNER_CAP
+#undef UW_ELEVATION_LIGHT_TOP
+#undef UW_ELEVATION_LIGHT_BOTTOM
+#undef UW_ELEVATION_DARK_TOP
+#undef UW_ELEVATION_DARK_BOTTOM
 
 winrt::weak_ref<FrameworkElement> MotionEvent(
     void* abi, Root::Source::Life life, bool cancelled = false,
@@ -11427,7 +11683,10 @@ ButtonStateObserver const* PlateObserver(Root const& root, Root::StatePlate cons
 // itself, so it keeps every native brush unless ours stands in. High contrast keeps everything native.
 void ApplyPlateAppearance(Root const& root, Root::StatePlate& state, bool glass, bool highContrast, bool elevation) {
     auto observer=elevation && !highContrast ? PlateObserver(root,state) : nullptr;
-    bool ours=observer && state.rim && !observer->Read().attention;
+    auto states=observer ? observer->Read() : ButtonStates{};
+    bool ours=observer && state.rim && !states.attention;
+    // Our plate yields to the travelling highlight over it and returns at the step the states name.
+    if(state.rim) state.rim.Opacity(!glass && ElevationShown(states) ? 1.f : 0.f);
     if(highContrast || !(glass || ours || (observer && !state.trayHighlight))) { RestorePlateFill(state); return; }
     ApplyPlateFill(state, glass || ours ? 0.f : 1.f, false);
     state.fillHidden=glass;
@@ -11551,6 +11810,26 @@ void BlockStatePlate(Root::StatePlate& state) {
 // The fill's colour carries the rest, hover and pressed steps and the visual's opacity carries the hover, both over
 // Tray Agenda's 83 ms fill transition (its border snaps; ours fades with the fill). The first colour and opacity are
 // set before the fades attach, so a plate built for an already active or hovered button does not fade in.
+// The 1-DIP elevation border, top to bottom.
+CompositionLinearGradientBrush ElevationBorderBrush(Compositor const& compositor, bool dark) {
+    auto gradient = compositor.CreateLinearGradientBrush();
+    gradient.StartPoint({0, 0});
+    gradient.EndPoint({0, 1});
+    gradient.ColorStops().Append(compositor.CreateColorGradientStop(0, kElevationBorder[dark][0]));
+    gradient.ColorStops().Append(compositor.CreateColorGradientStop(1, kElevationBorder[dark][1]));
+    return gradient;
+}
+
+// Tray Agenda's 83 ms transition as an implicit animation on one property.
+ImplicitAnimationCollection ElevationFadeOf(Compositor const& compositor, KeyFrameAnimation const& animation, PCWSTR property) {
+    animation.InsertExpressionKeyFrame(1, L"this.FinalValue");
+    animation.Duration(kElevationFade);
+    animation.Target(property);
+    auto implicit = compositor.CreateImplicitAnimationCollection();
+    implicit.Insert(property, animation);
+    return implicit;
+}
+
 ShapeVisual ElevationPlate(Visual const& plateVisual, CompositionRoundedRectangleGeometry& geometry,
                            CompositionColorBrush& fill, bool dark, ButtonStates const& states) {
     auto compositor = plateVisual.Compositor();
@@ -11559,30 +11838,17 @@ ShapeVisual ElevationPlate(Visual const& plateVisual, CompositionRoundedRectangl
     auto size = compositor.CreateExpressionAnimation(L"Vector2(Max(0, plate.Size.X - 1), Max(0, plate.Size.Y - 1))");
     size.SetReferenceParameter(L"plate", plateVisual);
     geometry.StartAnimation(L"Size", size);
-    auto gradient = compositor.CreateLinearGradientBrush();
-    gradient.StartPoint({0, 0});
-    gradient.EndPoint({0, 1});
-    gradient.ColorStops().Append(compositor.CreateColorGradientStop(0, kElevationBorder[dark][0]));
-    gradient.ColorStops().Append(compositor.CreateColorGradientStop(1, kElevationBorder[dark][1]));
-    auto fade = [&](auto animation, PCWSTR property) {
-        animation.InsertExpressionKeyFrame(1, L"this.FinalValue");
-        animation.Duration(kElevationFade);
-        animation.Target(property);
-        auto implicit = compositor.CreateImplicitAnimationCollection();
-        implicit.Insert(property, animation);
-        return implicit;
-    };
     fill = compositor.CreateColorBrush(ElevationFill(dark, states));
-    fill.ImplicitAnimations(fade(compositor.CreateColorKeyFrameAnimation(), L"Color"));
+    fill.ImplicitAnimations(ElevationFadeOf(compositor, compositor.CreateColorKeyFrameAnimation(), L"Color"));
     auto shape = compositor.CreateSpriteShape(geometry);
     shape.FillBrush(fill);
-    shape.StrokeBrush(gradient);
+    shape.StrokeBrush(ElevationBorderBrush(compositor, dark));
     shape.StrokeThickness(1);
     auto visual = compositor.CreateShapeVisual();
     visual.RelativeSizeAdjustment({1, 1});
     visual.Shapes().Append(shape);
     visual.Opacity(ElevationShown(states) ? 1.f : 0.f);
-    visual.ImplicitAnimations(fade(compositor.CreateScalarKeyFrameAnimation(), L"Opacity"));
+    visual.ImplicitAnimations(ElevationFadeOf(compositor, compositor.CreateScalarKeyFrameAnimation(), L"Opacity"));
     return visual;
 }
 
@@ -11635,7 +11901,8 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
             Wh_Log(L"[UWITEM] external state plate geometry retained");
             return;
         }
-        if (!look.glass && (state.clip || state.fillHidden)) {
+        // A hidden fill without a clip is the travelling highlight's and stays as its committer left it.
+        if (!look.glass && state.clip) {
             auto owner=state.buttonOwner;
             RestoreStatePlate(state);
             state.element=plate;
@@ -11680,10 +11947,10 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
                 float r=float(std::max(0.0,ButtonClipRadius(plate.ActualWidth()-1,plate.ActualHeight()-1,look.corner)-0.5));
                 state.rimGeometry.CornerRadius({r,r});
                 state.rimFill.Color(ElevationFill(theme==ElementTheme::Dark,states));
-                state.rim.Opacity(ElevationShown(states) ? 1.f : 0.f);
             }
         }
-        // Native fills stay unless a lens or our plate replaces them; ApplyPlateAppearance has the border rule.
+        // Native fills stay unless a lens or our plate replaces them; ApplyPlateAppearance has the border rule and
+        // shows or hides our plate (hidden under the travelling highlight).
         ApplyPlateAppearance(root,state,state.fillHidden,look.highContrast,look.elevation);
         // Size the background in its native layout slot. Its owner, icons,
         // horizontal margins and native transforms are untouched.
@@ -11821,6 +12088,7 @@ void PrepareStatePlates(Root& root, FrameworkElement const& buttons,
 void RestoreStatePlates(Root& root) {
     for (auto& state : root.statePlates) RestoreStatePlate(state);
     root.statePlates.clear();
+    root.hover = {};
 }
 
 // Accepted primary plates and their native button owners. Lens packing returns
@@ -11833,20 +12101,22 @@ bool CommitButtonGlass(Root& root, ButtonGlassSources const& accepted={}) {
     for(auto& state:root.statePlates) {
         if(!state.element || state.blocked) continue;
         try {
-            bool glass=g_theme==DockTheme::Liquid && !highContrast &&
+            bool glass=g_theme!=DockTheme::Native && !highContrast &&
                 std::any_of(accepted.begin(),accepted.end(),[&](auto const& source) {
                     return source.first==state.element ||
                         (source.second && source.second==state.buttonOwner);
                 });
-            if(!glass && (state.clip || state.fillHidden)) {
+            if(!glass && state.clip) {
                 // Release glass-only clip/rim/fill while retaining configured
                 // native rounding/padding. Other plates still restore if one fails.
                 PrepareStatePlate(root,state,ButtonPlateLook(root.measurements.plateInsets(),false));
+            } else if(glass!=state.fillHidden) {
+                // The highlight over a plate is the one policy PrepareStatePlate has not applied: hide the plate's fill
+                // and our rim beneath it, or bring them back. Unchanged plates keep the look it gave them, without
+                // re-reading their visual states on every liquid frame.
+                ApplyPlateAppearance(root,state,glass,highContrast,g_buttonElevation && !highContrast);
+                Wh_Log(L"[UWHOVER] cover owner=%p tray=%d glass=%d",reinterpret_cast<void*>(state.buttonOwner),state.trayHighlight,glass);
             }
-            // Glass is the one policy PrepareStatePlate has not applied; the other plates keep the look it gave them,
-            // without re-reading their visual states on every liquid frame.
-            if(glass && state.element && !state.blocked)
-                ApplyPlateAppearance(root,state,true,highContrast,g_buttonElevation && !highContrast);
         } catch (...) {
             complete=false;
             Wh_Log(L"[UWITEM] button appearance commit failed hr=%08X",winrt::to_hresult().value);
@@ -11931,6 +12201,10 @@ void RestoreGlass(Root& root) {
             Hosting::ElementCompositionPreview::SetElementChildVisual(dock.background, nullptr);
     } catch (...) { Wh_Log(L"[UWGLASS] highlight detach failed hr=%08X", winrt::to_hresult().value); }
     dock.highlights = nullptr;
+    dock.glassLayer = nullptr;
+    dock.hoverPlate = {};
+    root.hoverPointer.reset();
+    root.pointerOver = false;
     dock.attachedVisual = nullptr;
     dock.material = nullptr;
     dock.transparentStroke = nullptr;
@@ -12029,6 +12303,10 @@ void PrepareGlass(Root& root) {
             material = GlassMaterial(frosted, dark);
         }
         auto highlights = GlassHighlights(dock.outline.geometry, g_theme, dark, g_dockBorder);
+        // The highlights sit in a layer the travelling plate joins under Glass and Frosted.
+        auto layer = highlights.Compositor().CreateContainerVisual();
+        layer.RelativeSizeAdjustment({1, 1});
+        layer.Children().InsertAtTop(highlights);
         if (!native) {
             dock.fill = fill;
             dock.stroke = stroke;
@@ -12040,9 +12318,18 @@ void PrepareGlass(Root& root) {
             stroke.Fill(transparent);
         }
         dock.highlights = highlights;
-        dock.attachedVisual = highlights;
+        dock.glassLayer = layer;
+        dock.attachedVisual = layer;
         dock.materialTheme = theme;
         Hosting::ElementCompositionPreview::SetElementChildVisual(dock.background, dock.attachedVisual);
+        root.hoverPointer.reset();
+        root.pointerOver = false;
+        if (!native && g_buttonHighlight && root.frame) {
+            // The tray frame is the frame's sibling, so the pointer is observed on their parent (as the liquid renderer's is).
+            auto pointerSource = Media::VisualTreeHelper::GetParent(root.frame).try_as<UIElement>();
+            root.hoverPointer = std::make_unique<DockPointerBinding>(
+                pointerSource ? pointerSource : root.frame.as<UIElement>(), root.taskbar);
+        }
         Wh_Log(L"[UWGLASS] installed theme=%d dark=%d background=%p", static_cast<int>(g_theme), dark,
                winrt::get_abi(dock.background));
     } catch (...) {
@@ -12053,6 +12340,14 @@ void PrepareGlass(Root& root) {
     }
 }
 
+// What the travelling plate covers under Glass and Frosted: the plate it is on while a plate is hovered or the pointer
+// rests over the dock. A button requesting attention keeps its alert fill; only the plate's border travels over it.
+ButtonGlassSources HoverPlateAccepted(Root const& root) {
+    auto const& hover = root.hover;
+    if (!root.dock.hoverPlate.visual || !hover.plate || hover.attention || !(hover.live || root.pointerOver)) return {};
+    return {{hover.plate, hover.owner}};
+}
+
 void StopLiquid(Root& root) {
     auto& dock=root.dock;
     root.glassPointer.reset();
@@ -12060,9 +12355,9 @@ void StopLiquid(Root& root) {
         try {
             if (Hosting::ElementCompositionPreview::GetElementChildVisual(
                     dock.background) == dock.attachedVisual) {
-                Hosting::ElementCompositionPreview::SetElementChildVisual(
-                    dock.background, dock.highlights);
-                dock.attachedVisual = dock.highlights;
+                Visual layer = dock.glassLayer ? dock.glassLayer : dock.highlights;
+                Hosting::ElementCompositionPreview::SetElementChildVisual(dock.background, layer);
+                dock.attachedVisual = layer;
             }
         } catch (...) {
             Wh_Log(L"[UWLIQUID] visual fallback failed hr=%08X",
@@ -12071,7 +12366,7 @@ void StopLiquid(Root& root) {
         dock.liquid->Stop();
         dock.liquid.reset();
     }
-    CommitButtonGlass(root);
+    CommitButtonGlass(root, HoverPlateAccepted(root));  // The renderer's glass goes; the travelling plate's stays.
 }
 
 DWORD LiquidRetryDelay(unsigned failures) {
@@ -12831,30 +13126,21 @@ void PrepareForeground(Root& root, FrameworkElement const& buttons,
     }
 }
 
-// One button's plate as a lens in the dock's coordinate space, tracked under its button by the renderer. No caller
-// until the hover lens (Phase 3) appends one for the hovered button; the caller then commits the plate as glass.
-bool AppendPlateLens(Root const& root, LiquidRenderer::LensConstants& lens, double scale,
-                     Root::Source const& source, Visual const& anchorVisual) {
-    auto plate = source.plate;
-    if (!plate || lens.lensCount == kMaxButtonLenses) return false;
-    auto owned = std::find_if(
-        root.statePlates.begin(), root.statePlates.end(),
-        [&](auto const& candidate) { return candidate.element == plate; });
-    if (owned == root.statePlates.end() || !owned->clipGeometry) return false;
-    // Border minima can exceed the styled height. Do not turn a one-DIP
-    // padded band into a larger glass lens using that minimum layout size.
-    if(owned->layoutOwned && !ButtonLensFits(plate.ActualWidth(),owned->appliedHeight)) return false;
-
-    // Express both the native Border and our inset clip in the dock's
-    // coordinate space. TransformToVisual carries native transforms;
-    // separate native and clip bounds retain the same inset shape.
+// A plate's two rounded rectangles in the dock background's space at `scale`: its native Border and the clip
+// PrepareStatePlate installed, or the Border itself where no clip exists (the travelling highlight needs none).
+// TransformToVisual carries native transforms; separate native and clip bounds retain the same inset shape. Nothing
+// for a plate that is not laid out or too small.
+struct PlateRects { float4 native, clip, radii; float3 shape; };  // shape: native y over x, clip radius x and y.
+std::optional<PlateRects> DockSpaceRects(Root const& root, Controls::Border const& plate,
+                                         CompositionRoundedRectangleGeometry const& clipGeometry, double scale) {
     auto transform = plate.TransformToVisual(root.dock.background);
     auto nativeTopLeft = transform.TransformPoint({0, 0});
     auto nativeBottomRight = transform.TransformPoint(
         {static_cast<float>(plate.ActualWidth()),
          static_cast<float>(plate.ActualHeight())});
-    auto offset = owned->clipGeometry.Offset();
-    auto extent = owned->clipGeometry.Size();
+    auto offset = clipGeometry ? clipGeometry.Offset() : float2{0, 0};
+    auto extent = clipGeometry ? clipGeometry.Size()
+                               : float2{float(plate.ActualWidth()), float(plate.ActualHeight())};
     auto clipTopLeft = transform.TransformPoint({offset.x, offset.y});
     auto clipBottomRight = transform.TransformPoint(
         {offset.x + extent.x, offset.y + extent.y});
@@ -12871,33 +13157,265 @@ bool AppendPlateLens(Root const& root, LiquidRenderer::LensConstants& lens, doub
         !std::isfinite(xScale) || !std::isfinite(yScale) ||
         nativeWidth <= 2 || nativeHeight <= 2 ||
         clipWidth <= 2 || clipHeight <= 2 || xScale <= 0 || yScale <= 0)
-        return false;
-
+        return std::nullopt;
     auto corners=plate.CornerRadius();
-    auto clipRadius=owned->clipGeometry.CornerRadius();
+    float rounding = float(ButtonClipRadius(extent.x, extent.y, corners.TopLeft));
+    auto clipRadius = clipGeometry ? clipGeometry.CornerRadius() : float2{rounding, rounding};
     auto rect=[&](auto topLeft,double width,double height) {
         return float4{float((topLeft.X+width/2)*scale),float((topLeft.Y+height/2)*scale),
                       float(width*scale/2),float(height*scale/2)};
     };
-    auto index=AppendButtonLens(lens,
-        rect(nativeTopLeft,nativeWidth,nativeHeight),rect(clipTopLeft,clipWidth,clipHeight),
+    return PlateRects{rect(nativeTopLeft,nativeWidth,nativeHeight),rect(clipTopLeft,clipWidth,clipHeight),
         {float(corners.TopLeft*xScale*scale),float(corners.TopRight*xScale*scale),
          float(corners.BottomRight*xScale*scale),float(corners.BottomLeft*xScale*scale)},
-        {float(yScale/xScale),float(clipRadius.x*xScale*scale),float(clipRadius.y*yScale*scale)},
+        {float(yScale/xScale),float(clipRadius.x*xScale*scale),float(clipRadius.y*yScale*scale)}};
+}
+
+// Lets the renderer follow a plate's own native motion: its probe samples the button visual's offset per frame.
+void TrackPlateLens(Root const& root, uint32_t index, Root::Source const& source, Controls::Border const& plate,
+                    CompositionRoundedRectangleGeometry const& clipGeometry, Visual const& anchorVisual) {
+    auto button = source.element.get();
+    if (!root.dock.liquid || !anchorVisual || !button) return;
+    auto offset = clipGeometry ? clipGeometry.Offset() : float2{0, 0};
+    auto extent = clipGeometry ? clipGeometry.Size() : float2{float(plate.ActualWidth()), float(plate.ActualHeight())};
+    auto local = plate.TransformToVisual(button);
+    auto nativeLeft = local.TransformPoint({0,0});
+    auto nativeRight = local.TransformPoint({float(plate.ActualWidth()),float(plate.ActualHeight())});
+    auto clipLeft = local.TransformPoint({offset.x,offset.y});
+    auto clipRight = local.TransformPoint({offset.x+extent.x,offset.y+extent.y});
+    root.dock.liquid->TrackLens(index,source.visual,anchorVisual,plate,root.metrics,
+        (nativeLeft.X+nativeRight.X)/2,(clipLeft.X+clipRight.X)/2);
+}
+
+// One button's clipped plate as a lens, tracked under its button. The mod packs no such lens since 0.4.13; the
+// dock-check harness keeps exercising the glass plate path through it.
+bool AppendPlateLens(Root const& root, LiquidRenderer::LensConstants& lens, double scale,
+                     Root::Source const& source, Visual const& anchorVisual) {
+    auto plate = source.plate;
+    if (!plate || lens.lensCount == kMaxButtonLenses) return false;
+    auto owned = std::find_if(
+        root.statePlates.begin(), root.statePlates.end(),
+        [&](auto const& candidate) { return candidate.element == plate; });
+    if (owned == root.statePlates.end() || !owned->clipGeometry) return false;
+    // Border minima can exceed the styled height. Do not turn a one-DIP
+    // padded band into a larger glass lens using that minimum layout size.
+    if(owned->layoutOwned && !ButtonLensFits(plate.ActualWidth(),owned->appliedHeight)) return false;
+    auto rects = DockSpaceRects(root, plate, owned->clipGeometry, scale);
+    if (!rects) return false;
+    auto index=AppendButtonLens(lens,rects->native,rects->clip,rects->radii,rects->shape,
         source.requestingAttention,plate.Opacity()*source.visual.Opacity());
-    if (root.dock.liquid && anchorVisual) {
-        auto button = source.element.get();
-        if (button) {
-            auto local = plate.TransformToVisual(button);
-            auto nativeLeft = local.TransformPoint({0,0});
-            auto nativeRight = local.TransformPoint({float(plate.ActualWidth()),float(plate.ActualHeight())});
-            auto clipLeft = local.TransformPoint({offset.x,offset.y});
-            auto clipRight = local.TransformPoint({offset.x+extent.x,offset.y+extent.y});
-            root.dock.liquid->TrackLens(index,source.visual,anchorVisual,plate,root.metrics,
-                (nativeLeft.X+nativeRight.X)/2,(clipLeft.X+clipRight.X)/2);
+    TrackPlateLens(root, index, source, plate, owned->clipGeometry, anchorVisual);
+    return true;
+}
+
+// The travelling highlight under Liquid: one lens, packed first, on the plate under the pointer or the last one it
+// was on. Its shape marker (native y over x below 0) tells the shader to unite the clip with the pointer blob the
+// renderer writes into the native-rect slot; lensFades carries hovered-now, the theme and the DIP scale, and the
+// renderer fades the lens itself. Returns the plate whose own fill and rim the lens stands in for while hovered.
+ButtonGlassSources AppendHoverLens(Root const& root, LiquidRenderer::LensConstants& lens, double scale,
+                                   Visual const& anchorVisual) {
+    auto const& hover = root.hover;
+    if (!g_buttonHighlight || HighContrastActive() || lens.lensCount == kMaxButtonLenses) return {};
+    bool dark = root.dock.background.ActualTheme() == ElementTheme::Dark;
+    float4 tint{kButtonAttentionTint.R / 255.0f, kButtonAttentionTint.G / 255.0f, kButtonAttentionTint.B / 255.0f,
+                hover.attention ? 1.f : 0.f};
+    if (!hover.plate) {
+        // No plate yet, or none left to rest on: the blob alone follows the pointer over the dock (Q40). The clip slot
+        // carries the plate band's half height for the blob's size; the renderer makes the lens a circle at the pointer.
+        auto insets = root.measurements.plateInsets();
+        float half = float((root.measurements.dockHeight - insets.top - insets.bottom) / 2 * scale);
+        if (half <= 0) return {};
+        auto index = StoreLens(lens, {-1e4f, -1e4f, 0, 0}, {-1e4f, -1e4f, 0, half}, {0, 0, 0, 0}, {-1.f, 0, 0, 0}, tint, 0.f);
+        lens.lensFades[index][2] = dark ? 1.f : 0.f;
+        lens.lensFades[index][3] = float(scale);
+        if (root.dock.liquid) root.dock.liquid->TrimLensProbes(index);  // No plate to follow: a stale probe must not place it.
+        return {};
+    }
+    auto owned = std::find_if(root.statePlates.begin(), root.statePlates.end(),
+                              [&](auto const& candidate) { return candidate.element == hover.plate; });
+    if (owned == root.statePlates.end() || owned->blocked) return {};
+    auto rects = DockSpaceRects(root, hover.plate, owned->clipGeometry, scale);
+    if (!rects) return {};
+    auto index = StoreLens(lens, {-1e4f, -1e4f, 0, 0}, rects->clip, rects->radii,
+                           {-1.f, rects->shape.y, rects->shape.z, 0}, tint, 0.f);
+    lens.lensFades[index][1] = hover.live ? 1.f : 0.f;
+    lens.lensFades[index][2] = dark ? 1.f : 0.f;
+    lens.lensFades[index][3] = float(scale);
+    // An app plate's lens follows its button's native motion through a probe; a tray plate has no button visual, and
+    // the probe slot the last app button left would place the lens there.
+    bool tracked = false;
+    if (!hover.tray) {
+        auto source = std::find_if(root.sources.begin(), root.sources.end(),
+                                   [&](auto const& value) { return value.identity == hover.owner; });
+        tracked = source != root.sources.end() && root.dock.liquid && anchorVisual && source->element.get();
+        if (tracked) TrackPlateLens(root, index, *source, hover.plate, owned->clipGeometry, anchorVisual);
+    }
+    if (!tracked && root.dock.liquid) root.dock.liquid->TrimLensProbes(index);
+    // The lens stands in for the plate while a plate is hovered or the pointer rests over the taskbar; once it leaves,
+    // the plate's own fill and rim return at once while the lens fades.
+    return hover.live || root.pointerOver ? ButtonGlassSources{{hover.plate, hover.owner}} : ButtonGlassSources{};
+}
+
+// Which plate the pointer is on, read from the observed visual states: an included app button's primary plate, else
+// a tray plate. With none hovered the last plate stays as the highlight's resting place and `live` drops; a plate
+// that is gone leaves nothing to rest on. Returns whether the highlight's target changed.
+bool UpdateHover(Root& root) {
+    Root::Hover next = root.hover;
+    next.live = false;
+    bool found = false;
+    // A visual state can keep saying hovered after the pointer has gone (seen live on a foreground button): with the
+    // pointer binding in place, a hover counts only while the pointer is over the taskbar.
+    bool pointerPresent = root.pointerOver || !root.hoverPointer;
+    if (pointerPresent) for (auto const& source : root.sources) {
+        if (!source.included || source.life == Root::Source::Life::Retired || !source.plate || !source.states) continue;
+        auto states = source.states->Read();
+        if (!states.hovered) continue;
+        next = {source.plate, source.identity, false, states.attention, states.pressed, true};
+        found = true;
+        break;
+    }
+    if (pointerPresent && !found) for (auto const& plate : root.statePlates) {
+        if (!plate.trayHighlight || !plate.element || plate.blocked || !plate.trayStates) continue;
+        auto states = plate.trayStates->Read();
+        if (!states.hovered) continue;
+        next = {plate.element, plate.buttonOwner, true, false, states.pressed, true};
+        found = true;
+        break;
+    }
+    if (!found && next.plate) {
+        auto plate = std::find_if(root.statePlates.begin(), root.statePlates.end(),
+                                  [&](auto const& candidate) { return candidate.element == next.plate && !candidate.blocked; });
+        if (plate == root.statePlates.end()) next = {};
+        else {  // At rest the highlight shows the hover step; the alert tint follows the button's current state.
+            auto observer = PlateObserver(root, *plate);
+            next.pressed = false;
+            next.attention = observer && observer->Read().attention;
         }
     }
-    return true;
+    bool changed = next.plate != root.hover.plate || next.live != root.hover.live ||
+                   next.pressed != root.hover.pressed || next.attention != root.hover.attention;
+    root.hover = next;
+    if (changed) {
+        std::wstring states;  // The state names behind the change, for the log.
+        auto plate = std::find_if(root.statePlates.begin(), root.statePlates.end(),
+                                  [&](auto const& candidate) { return candidate.element == next.plate; });
+        if (auto observer = plate != root.statePlates.end() ? PlateObserver(root, *plate) : nullptr)
+            for (auto const& group : observer->groups) {
+                auto state = group.element.CurrentState();
+                states += std::wstring(group.element.Name()) + L"=" + std::wstring(state ? state.Name() : L"-") + L" ";
+            }
+        Wh_Log(L"[UWHOVER] owner=%p tray=%d live=%d pressed=%d pointer=%d states: %ls", reinterpret_cast<void*>(next.owner),
+               next.tray, next.live, next.pressed, root.pointerOver, states.c_str());
+    }
+    return changed;
+}
+
+// Glass and Frosted: the travelling highlight as one Composition shape in the glass layer, Phase 2's fill and border,
+// its edges sprung toward the hovered plate (the leading edge at twice the stiffness) or snapped and faded in past
+// the jump distance, from hidden, or with animation effects off. It fades out once no plate is hovered and the
+// pointer has left the dock. The hovered plate's own fill and rim hide beneath it through CommitButtonGlass.
+void UpdateHoverPlate(Root& root) {
+    auto& dock = root.dock;
+    auto& plate = dock.hoverPlate;
+    auto const& hover = root.hover;
+    root.pointerOverCommitted = root.pointerOver;
+    auto drop = [&] {
+        if (plate.visual && dock.glassLayer) dock.glassLayer.Children().Remove(plate.visual);
+        plate = {};
+        CommitButtonGlass(root);
+    };
+    bool travelling = (g_theme == DockTheme::Glass || g_theme == DockTheme::Frosted) && g_buttonHighlight &&
+                      dock.glassLayer && !HighContrastActive();
+    if (!travelling || !hover.plate) { drop(); return; }
+    try {
+        auto owned = std::find_if(root.statePlates.begin(), root.statePlates.end(),
+                                  [&](auto const& candidate) { return candidate.element == hover.plate; });
+        auto rects = owned == root.statePlates.end() || owned->blocked
+                         ? std::nullopt : DockSpaceRects(root, hover.plate, owned->clipGeometry, 1);
+        if (!rects) { drop(); return; }
+        auto theme = dock.background.ActualTheme();
+        bool dark = theme == ElementTheme::Dark;
+        auto compositor = dock.glassLayer.Compositor();
+        if (plate.visual && plate.theme != theme) {
+            dock.glassLayer.Children().Remove(plate.visual);
+            plate = {};
+        }
+        if (!plate.visual) {
+            plate.theme = theme;
+            plate.edges = compositor.CreatePropertySet();
+            for (auto name : {L"left", L"right", L"top", L"bottom"}) plate.edges.InsertScalar(name, 0);
+            plate.geometry = compositor.CreateRoundedRectangleGeometry();
+            // Half a DIP in, so the 1-DIP stroke lies inside the edges.
+            auto offset = compositor.CreateExpressionAnimation(L"Vector2(edges.left + 0.5, edges.top + 0.5)");
+            offset.SetReferenceParameter(L"edges", plate.edges);
+            plate.geometry.StartAnimation(L"Offset", offset);
+            auto size = compositor.CreateExpressionAnimation(
+                L"Vector2(Max(0, edges.right - edges.left - 1), Max(0, edges.bottom - edges.top - 1))");
+            size.SetReferenceParameter(L"edges", plate.edges);
+            plate.geometry.StartAnimation(L"Size", size);
+            plate.fill = compositor.CreateColorBrush(ElevationFill(dark, {.hovered = true}));
+            plate.fill.ImplicitAnimations(ElevationFadeOf(compositor, compositor.CreateColorKeyFrameAnimation(), L"Color"));
+            auto shape = compositor.CreateSpriteShape(plate.geometry);
+            shape.FillBrush(plate.fill);
+            shape.StrokeBrush(ElevationBorderBrush(compositor, dark));
+            shape.StrokeThickness(1);
+            plate.visual = compositor.CreateShapeVisual();
+            plate.visual.RelativeSizeAdjustment({1, 1});
+            plate.visual.Shapes().Append(shape);
+            plate.visual.Opacity(0);
+            dock.glassLayer.Children().InsertAtTop(plate.visual);
+        }
+        auto const& clip = rects->clip;
+        float target[4]{clip.x - clip.z, clip.x + clip.z, clip.y - clip.w, clip.y + clip.w};
+        float r = float(std::max(0.0, ButtonClipRadius(2 * clip.z - 1, 2 * clip.w - 1, hover.plate.CornerRadius().TopLeft) - 0.5));
+        plate.geometry.CornerRadius({r, r});
+        plate.fill.Color(ElevationFill(dark, {.hovered = true, .pressed = hover.pressed, .attention = hover.attention}));
+        BOOL animate = FALSE;  // Natural-motion animations ignore the system preference.
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
+        bool shown = hover.live || root.pointerOver;
+        float width = std::max(1.f, target[1] - target[0]);
+        float currentCenter = (plate.target[0] + plate.target[1]) / 2;
+        bool jump = plate.placed && std::abs(clip.x - currentCenter) > g_highlightTuning.jumpWidths * width;
+        static constexpr PCWSTR kEdges[]{L"left", L"right", L"top", L"bottom"};
+        if (!plate.placed || !std::equal(target, target + 4, plate.target)) {
+            if (!plate.placed || !animate || jump || !plate.shown) {
+                for (int e = 0; e < 4; ++e) {
+                    plate.edges.StopAnimation(kEdges[e]);
+                    plate.edges.InsertScalar(kEdges[e], target[e]);
+                }
+                if (jump && plate.shown) {  // Teleport, then fade in over 150 ms.
+                    plate.visual.StopAnimation(L"Opacity");
+                    plate.visual.Opacity(0);
+                    plate.shown = false;
+                }
+            } else {
+                int lead = clip.x > currentCenter ? 1 : 0;
+                for (int e = 0; e < 4; ++e) {
+                    float k = g_highlightTuning.stiffness, c = g_highlightTuning.damping;
+                    if (e == lead) { k *= 2; c *= 1.41421f; }
+                    auto spring = compositor.CreateSpringScalarAnimation();
+                    spring.Period(std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(
+                        std::chrono::duration<double>(2 * 3.14159265 / std::sqrt(double(k)))));
+                    spring.DampingRatio(c / (2 * std::sqrt(k)));
+                    spring.FinalValue(target[e]);
+                    plate.edges.StartAnimation(kEdges[e], spring);
+                }
+            }
+            std::copy_n(target, 4, plate.target);
+            plate.placed = true;
+        }
+        if (shown != plate.shown) {
+            auto fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(1, shown ? 1.f : 0.f);
+            fade.Duration(std::chrono::milliseconds(shown && jump ? 150 : 200));
+            plate.visual.StartAnimation(L"Opacity", fade);
+            plate.shown = shown;
+        }
+        CommitButtonGlass(root, HoverPlateAccepted(root));
+    } catch (...) {
+        Wh_Log(L"[UWHOVER] travelling plate failed hr=%08X", winrt::to_hresult().value);
+        drop();
+    }
 }
 
 void PrepareLiquid(Root& root, Measurements const& m) {
@@ -12981,12 +13499,17 @@ void PrepareLiquid(Root& root, Measurements const& m) {
         double dockHeight = m.visibleDockHeight();
         auto lens = DockLens(dockLeft, m.insets.top, dockWidth, dockHeight, EffectiveDockRadius(dockWidth, dockHeight),
                              m.outline, g_dockBorder, g_liquidSettings, scale);
-        dock.liquid->TrimLensProbes(lens.lensCount);  // No button lenses until Phase 3: a handed-over renderer's probes go.
+        // The hover lens is the only button lens; a handed-over renderer's other probes go.
+        auto accepted = AppendHoverLens(root, lens, scale,
+                                        Hosting::ElementCompositionPreview::GetElementVisual(anchorElement));
+        root.pointerOverCommitted = root.pointerOver;
+        dock.liquid->TrimLensProbes(lens.lensCount);
+        dock.liquid->SetHighlightTuning(g_highlightTuning);
         if (!dock.liquid->UpdateGeometry(
                 taskbarRect, pixelWidth, pixelHeight, lens, float(scale)))
             throw winrt::hresult_error(E_FAIL, L"Liquid renderer unavailable");
         if (attached) dock.liquid->UpdateSources();
-        if(!CommitButtonGlass(root))
+        if(!CommitButtonGlass(root, accepted))
             throw winrt::hresult_error(E_FAIL, L"Button appearance unavailable");
         dock.liquidRetryAt = 0;
         dock.liquidFailures = 0;
@@ -13581,6 +14104,8 @@ void Refresh(Root& root) {
     PrepareGlass(root);
     UpdateFollower(root, repeater, m);
     PrepareStatePlates(root, repeater, tray, m);
+    UpdateHover(root);
+    if (g_theme != DockTheme::Liquid) UpdateHoverPlate(root);  // Liquid packs its lens in PrepareLiquid below.
     PrepareTrayIcons(root, tray);
     // Publication marks availability; popup hooks query current transformed
     // tray bounds on the owner thread instead of consuming this layout estimate.
@@ -13854,10 +14379,14 @@ void RefreshItemStates() {
             for(auto& plate:root.statePlates)
                 if(plate.trayHighlight && std::exchange(plate.stateRefreshPending,false))
                     PrepareStatePlate(root,plate,TrayPlateLook(trayInsets));
-            // Repack once for the affected root. No discovery, tray movement,
-            // foreground setup or native appearance work on unrelated buttons.
-            if (changed && g_theme==DockTheme::Liquid)
-                PrepareLiquid(root,root.measurements);
+            // Repack once for the affected root when a button's states changed or the highlight's target, state or the
+            // pointer's presence did. Tray churn alone (Windows re-measures tray items every few seconds) repacks
+            // nothing. No discovery, tray movement, foreground setup or native appearance work on unrelated buttons.
+            bool hoverChanged=UpdateHover(root) || root.pointerOver!=root.pointerOverCommitted;
+            if (changed || hoverChanged) {
+                if (g_theme==DockTheme::Liquid) PrepareLiquid(root,root.measurements);
+                else UpdateHoverPlate(root);
+            }
         } catch (...) {
             Wh_Log(L"[UWITEM] button state refresh failed hr=%08X",winrt::to_hresult().value);
             RestoreRoot(root);
@@ -14231,6 +14760,9 @@ void SetModConfiguration(settingsjson::JsonObject const& local) {
     // Edge sits on the screen edge: the frame drops the distance and the visible band keeps its height.
     g_dockEdgeDistance = g_dockStyle.shape != DockShape::Island ? 0 : LocalClamped(local, L"edgeDistance");
     g_buttonElevation = LocalBool(local, L"button.elevation");
+    g_buttonHighlight = LocalBool(local, L"button.highlight");
+    g_highlightTuning = {float(LocalClamped(local, L"highlight.stiffness")), float(LocalClamped(local, L"highlight.damping")),
+                         float(LocalClamped(local, L"highlight.jumpWidths")), LocalClamped(local, L"highlight.blobSize") / 100.f};
     bool trayEnabled = LocalBool(local, L"tray.enabled");
     g_grayscaleTrayIcons = trayEnabled && LocalBool(local, L"tray.grayscale");
     g_customTrayIcons = trayEnabled ? ReadTrayOverrides(local) : TrayOverrides{};
