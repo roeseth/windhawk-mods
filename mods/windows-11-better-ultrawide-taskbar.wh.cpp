@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.4.15
+// @version         0.4.16
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -442,7 +442,7 @@ constexpr UINT_PTR kCatalogSearchTimerId = 56;
 constexpr UINT kEditorThemeMessage = WM_APP + 57;
 constexpr UINT kEditorBackdropSourcesMessage = WM_APP + 58;
 constexpr UINT kRefreshPlateFillsMessage = WM_APP + 60;
-constexpr UINT_PTR kEditorBackdropTimerId = 58;
+constexpr UINT_PTR kEditorBackdropTimerId = 58; // The editor's 250 ms sampler: windows behind the glass, renderer health, the preview's text tone.
 constexpr UINT_PTR kDiscoveryTimerId = 59;
 constexpr UINT_PTR kApplySettingsTimerId = 60;
 constexpr UINT_PTR kLiquidTimerId = 45;
@@ -2136,6 +2136,8 @@ struct SettingsEditor {
     winrt::Windows::Foundation::Rect navFrom{}, navCard{}; // navCard: the page card drawn last.
     winrt::event_token motionToken{};
     bool motionSubscribed{};
+    int surfaceDueFrames{};  // Frames left to watch the content layer after a scroll, for the pass that follows it.
+    winrt::Windows::Foundation::Point layerOrigin{};  // The content layer's position the last pass drew from.
     std::chrono::steady_clock::time_point motionAt{};
     winrt::Windows::UI::ViewManagement::UISettings systemColors;
     winrt::Windows::UI::ViewManagement::UISettings::ColorValuesChanged_revoker colorsChanged;
@@ -2158,6 +2160,7 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept;
 void UpdateEditorSurface(SettingsEditor& editor, bool updateCards = true) noexcept;
 void UpdateEditorPosition(SettingsEditor& editor) noexcept;
 void RefreshEditorBackdropSources(SettingsEditor& editor) noexcept;
+void EditorSamplerTick(SettingsEditor& editor) noexcept;
 void CloseEditorSurface(SettingsEditor& editor);
 void CloseEditorPreview(SettingsEditor& editor);
 void LayoutEditor(SettingsEditor& editor);
@@ -2200,8 +2203,16 @@ void StartEditorMotion(SettingsEditor& editor) noexcept {
                     press.element.ClearValue(UIElement::RenderTransformOriginProperty());
                     return true;
                 });
-                if (moving) UpdateEditorSurface(editor, false);
-                else StopEditorMotion(editor);
+                // A scroll's new offsets land a frame or two after ViewChanged: the pass runs once they have. Only the
+                // glass pass places the layer (and records layerOrigin); on the solid path there is nothing to move.
+                bool scrolled = false;
+                if (editor.surfaceDueFrames > 0 && !editor.backgroundRenderer) editor.surfaceDueFrames = 0;
+                if (editor.surfaceDueFrames > 0) {
+                    --editor.surfaceDueFrames;
+                    scrolled = editor.contentLayer.TransformToVisual(editor.content).TransformPoint({0, 0}) != editor.layerOrigin;
+                }
+                if (moving || scrolled) UpdateEditorSurface(editor, false);
+                if (!moving && editor.surfaceDueFrames <= 0) StopEditorMotion(editor);
             } catch (...) {
                 Wh_Log(L"[UWSET] glass motion failed hr=%08X", winrt::to_hresult().value);
                 StopEditorMotion(editor);
@@ -3928,6 +3939,11 @@ void CreateEditorContent(SettingsEditor& editor) {
         }
         if (!cell) cell = control.input;
         Controls::Grid::SetColumn(cell, 1);
+        if (field.kind == SettingKind::Segmented) {
+            // A wide switch stacks under its label and help, as a slider does, instead of squeezing them into a column.
+            Controls::Grid::SetColumn(cell, 0); Controls::Grid::SetColumnSpan(cell, 2); Controls::Grid::SetRow(cell, 1);
+            cell.HorizontalAlignment(HorizontalAlignment::Left); cell.Margin({0, 8, 0, 0});
+        }
         control.input.VerticalAlignment(VerticalAlignment::Center);
         Automation::AutomationProperties::SetName(control.input, field.label);
         Automation::AutomationProperties::SetAutomationId(control.input, field.key);
@@ -3985,8 +4001,10 @@ void CreateEditorContent(SettingsEditor& editor) {
             if (page == 2) RequestTrayCatalog(editor);
             UpdateEditorSurface(editor);
         });
+    // ViewChanged runs a frame or two before the scrolled offsets are readable: the render loop watches the content
+    // layer's position and runs the pass once it has moved.
     editor.surfaceScrolled = editor.scroll.ViewChanged(winrt::auto_revoke,
-        [&editor](auto const&, auto const&) { UpdateEditorSurface(editor, false); });
+        [&editor](auto const&, auto const&) { editor.surfaceDueFrames = 12; StartEditorMotion(editor); });
     // Glass lenses follow dragged thumbs, expanding sections and resizes.
     editor.layoutUpdated = editor.content.LayoutUpdated(winrt::auto_revoke,
         [&editor](auto const&, auto const&) { UpdateEditorSurface(editor, false); });
@@ -4047,7 +4065,7 @@ void CreateEditorContent(SettingsEditor& editor) {
 }
 
 // A window that moves, shows or hides under the editor sends no capture frame,
-// so without this the backdrop sees it only on the 250 ms timer.
+// so without this the backdrop sees it only on the 250 ms re-scan.
 void CALLBACK EditorBackdropEvent(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG child, DWORD, DWORD) {
     HWND editorWindow = g_editorWindow;
     if (g_stopping || !window || object != OBJID_WINDOW || child != CHILDID_SELF || !editorWindow) return;
@@ -4149,11 +4167,7 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
             if (editor->iconPicker.open) FilterCatalogIcons(*editor);
             return 0;
         }
-        if (message == WM_TIMER && wp == kEditorBackdropTimerId) {
-            UpdateEditorSurface(*editor, false);
-            UpdatePreviewForeground(*editor);
-            return 0;
-        }
+        if (message == WM_TIMER && wp == kEditorBackdropTimerId) { EditorSamplerTick(*editor); return 0; }
         if (message == kEditorBackdropSourcesMessage) {
             editor->backdropRefreshPending = false;
             RefreshEditorBackdropSources(*editor);
@@ -4169,6 +4183,8 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
                                 EditorBackdropEvent, 0, 0, WINEVENT_OUTOFCONTEXT)};
             if (!editor->backdropHooks[0] || !editor->backdropHooks[1])
                 Wh_Log(L"[UWSET] backdrop window hooks failed error=%lu", GetLastError());
+            // For the window's lifetime, glass or solid: the preview's text sample needs it on the solid path too.
+            SetTimer(window, kEditorBackdropTimerId, 250, nullptr);
             return 0;
         }
         if (message == WM_SIZE) {
@@ -4314,6 +4330,7 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
             return 0;
         }
         if (message == WM_DESTROY) {
+            KillTimer(window, kEditorBackdropTimerId);
             for (auto hook : editor->backdropHooks) if (hook) UnhookWinEvent(hook);
             editor->colorsChanged.revoke();
             editor->textScaleChanged.revoke();
@@ -6238,6 +6255,8 @@ struct Root {
     bool blocked{};
     unsigned refreshFailures{};  // Consecutive retryable failures.
     bool fallbackReported{};
+    std::wstring layoutReject;  // Why the last layout notification needed the full refresh; the storm line prints it.
+    struct { ULONGLONG second{}; unsigned count{}; } refreshStorm;  // Notification-driven full refreshes this second.
     HWND taskbar{};
     HANDLE publishedShift{};
     bool mappingReported{};
@@ -9462,7 +9481,6 @@ void UpdateEditorWindowShape(SettingsEditor& editor, UINT width, UINT height, fl
 
 void CloseEditorSurface(SettingsEditor& editor) {
     editor.glassPointer.reset();
-    KillTimer(editor.window, kEditorBackdropTimerId);
     if (editor.backgroundRenderer) {
         try {
             if (Hosting::ElementCompositionPreview::GetElementChildVisual(editor.liquidBackground) ==
@@ -9513,6 +9531,27 @@ void RefreshEditorBackdropSources(SettingsEditor& editor) noexcept {
     } catch (...) {
         Wh_Log(L"[UWSET] backdrop source refresh failed hr=%08X", winrt::to_hresult().value);
     }
+}
+
+// The editor's 250 ms tick, alive for the window: the window set behind the glass (a z-order change or a cloak raises
+// no hook), the renderers' health (a compositor restart or a closed capture is re-sourced; a lost device takes the
+// solid fallback through the pass), and the preview's adaptive text sample. The lens list itself is rebuilt only by
+// the events that change it: layout, scroll, hover, caption, motion, a move, the theme.
+void EditorSamplerTick(SettingsEditor& editor) noexcept {
+    try {
+        if (editor.desktopRenderer) {
+            auto candidates = editor.desktopRenderer->CandidateWindows();
+            editor.desktopRenderer->UpdateSources(candidates);
+            editor.backdropCandidates = std::move(candidates);
+        }
+        if (editor.backgroundRenderer) editor.backgroundRenderer->UpdateSources();
+        if ((editor.desktopRenderer && FAILED(editor.desktopRenderer->Failure())) ||
+            (editor.backgroundRenderer && FAILED(editor.backgroundRenderer->Failure())))
+            UpdateEditorSurface(editor, false); // UpdateGeometry refuses a lost device and the pass falls back to solid controls.
+    } catch (...) {
+        Wh_Log(L"[UWSET] backdrop tick failed hr=%08X", winrt::to_hresult().value);
+    }
+    UpdatePreviewForeground(editor);
 }
 
 void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
@@ -9869,6 +9908,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         // compositor moves them with the text: a swapchain cannot present in step with a scroll. It draws the plates
         // within half a viewport of the view; its offset only aims their refraction at the body beneath.
         auto content = boundsOf(editor.contentLayer);
+        editor.layerOrigin = {content.X, content.Y};
         float rowsTop = viewport.Y - content.Y - viewport.Height / 2, rowsBottom = rowsTop + 2 * viewport.Height;
         auto layer = lens;
         layer.outputOffset[0] = content.X * scale;
@@ -10071,7 +10111,6 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             editor.backgroundRenderer->UpdateSources();
         }
         editor.liquidBackground.Visibility(Visibility::Visible);
-        SetTimer(editor.window, kEditorBackdropTimerId, 250, nullptr);
         UpdateEditorCaption(editor);
     } catch (...) {
         Wh_Log(L"[UWSET] window material failed hr=%08X", winrt::to_hresult().value);
@@ -14289,47 +14328,93 @@ void Refresh(Root& root) {
     PrepareForeground(root, repeater, tray);
 }
 
+// The Active source whose button holds `node` strictly inside it and whose state groups read an attention state.
+// Its attention animation moves layout inside the button every frame. The dock is placed from the buttons' slots and
+// the repeater's width, which still refresh; a curved outline also reads the Start and last buttons' icon boxes and
+// the hover plate its dock-space rect, so an absorbed frame can hold those at the last full refresh until the next
+// rejected notification (Windows' tray churn every ~2 s, the attention's end).
+Root::Source* AttentionOwner(Root& root, DependencyObject const& node) {
+    auto ancestor=Media::VisualTreeHelper::GetParent(node);
+    for (unsigned depth=0; ancestor && ancestor!=root.frame && depth<32; ++depth) {
+        for (auto& source:root.sources)
+            if (source.life==Root::Source::Life::Active && source.element.get()==ancestor)
+                return source.states && source.states->Read().attention ? &source : nullptr;
+        ancestor=Media::VisualTreeHelper::GetParent(ancestor);
+    }
+    return nullptr;
+}
+
+// One log line per attending button per episode: the owner's tick slides with every absorbed frame, so a continuous
+// animation logs once and a 5 s gap starts a new episode.
+void NoteAttentionAbsorbed(uintptr_t owner, RootLayoutSnapshot::Node const& node) {
+    static std::map<uintptr_t,ULONGLONG> lastAt;
+    auto now=GetTickCount64();
+    auto& at=lastAt[owner];
+    if (!at || now-at>5000)
+        Wh_Log(L"[UWPOS] attention animation absorbed: node=%ls (%ls) owner=%p", node.values.name.c_str(),
+               winrt::get_class_name(node.element).c_str(), reinterpret_cast<void*>(owner));
+    at=now;
+}
+
 // Keep ownership and failed brush reconciliation live even when layout is
 // unchanged. These are the same channels checked by the full preparation pass.
+// Every refusal names its reason in root.layoutReject, for the storm line.
 bool RootLayoutUnchanged(Root& root) {
+    auto reject=[&](std::wstring why) { root.layoutReject=std::move(why); return false; };
     auto& saved=root.layout;
     if (!saved.ready || !root.measurementsReady || root.sourceLifecyclePending || root.retired || root.blocked ||
-        g_dockingDisabled) return false;
+        g_dockingDisabled) return reject(L"no snapshot");
     RECT window{};
     auto insets=GetDockInsets(root.taskbar,root.dock.background.ActualHeight());
     if (!GetWindowRect(root.taskbar,&window) || !EqualRect(&window,&saved.window) ||
         root.frame.XamlRoot().RasterizationScale()!=saved.scale ||
         insets.top!=saved.insets.top || insets.bottom!=saved.insets.bottom ||
-        HighContrastActive()!=saved.highContrast) return false;
+        HighContrastActive()!=saved.highContrast) return reject(L"window, scale, insets or contrast");
     for (auto const* owned : {&root.buttonsTranslation,&root.trayTranslation})
-        if (owned->installed && !root.follower && !StillOwned(*owned)) return false;
+        if (owned->installed && !root.follower && !StillOwned(*owned)) return reject(L"translation ownership");
     auto& dock=root.dock;
-    if (dock.clip && (dock.visual.Clip()!=dock.clip || dock.clip.Geometry()!=dock.outline.geometry)) return false;
+    if (dock.clip && (dock.visual.Clip()!=dock.clip || dock.clip.Geometry()!=dock.outline.geometry))
+        return reject(L"dock clip");
     if ((dock.material && (dock.fill.Fill()!=dock.material || dock.stroke.Fill()!=dock.transparentStroke)) ||
         (dock.attachedVisual && Hosting::ElementCompositionPreview::GetElementChildVisual(dock.background)!=dock.attachedVisual))
-        return false;
+        return reject(L"dock material or visual");
+    auto plateName=[](Root::StatePlate const& plate) { return std::wstring(std::wstring_view(plate.element.Name())); };
     for (auto const& plate:root.statePlates) {
         if (plate.blocked || !plate.element) continue;
-        if (plate.fill && !plate.fill->refreshSucceeded) return false;
+        if (plate.fill && !plate.fill->refreshSucceeded) return reject(L"plate fill "+plateName(plate));
         if (plate.templateValues && !plate.trayHighlight)
             for (auto property:{PlateProperty::CornerRadius,PlateProperty::Margin,
                                 PlateProperty::Height,PlateProperty::VerticalAlignment})
-                if (!plate.templateValues->LocalUnchanged(property)) return false;
-        if (plate.clip && plate.visual.Clip()!=plate.clip) return false;
+                if (!plate.templateValues->LocalUnchanged(property)) return reject(L"plate template "+plateName(plate));
+        if (plate.clip && plate.visual.Clip()!=plate.clip) return reject(L"plate clip "+plateName(plate));
     }
     for (auto const& state:root.foregrounds)
         if (state.owned)
             if (auto text=state.element; !text ||
                 text.ReadLocalValue(Controls::TextBlock::ForegroundProperty()).try_as<Media::Brush>()!=state.brush)
-                return false;
+                return reject(L"foreground brush");
     size_t index{};
     auto parent=Media::VisualTreeHelper::GetParent(root.frame);
     saved.changes.clear();
-    if (!saved.Visit(parent,index,false) || index!=saved.nodes.size()) return false;
+    if (!saved.Visit(parent,index,false) || index!=saved.nodes.size()) return reject(L"tree changed");
     // Native hover setters temporarily resize/re-round their background parts.
     // Those changes belong to the existing button queue, not dock discovery.
     // Validate the entire diff first: parent layout, topology and unowned parts
     // still need the full refresh, even when a plate changed at the same time.
+    auto describe=[](RootLayoutSnapshot::Node const& previous, RootLayoutSnapshot::Values const& values) {
+        auto const& was=previous.values;
+        std::wstring text=L"node=";
+        text+=std::wstring_view(was.name);
+        text+=L" (";
+        text+=std::wstring_view(winrt::get_class_name(previous.element));
+        text+=L")";
+        std::pair<bool,PCWSTR> fields[]{{was.slot!=values.slot,L" slot"},{was.size!=values.size,L" size"},
+            {was.desired!=values.desired,L" desired"},{was.offset!=values.offset,L" offset"},
+            {was.margin!=values.margin,L" margin"},{was.corners!=values.corners,L" corners"},
+            {was.visibility!=values.visibility,L" visibility"},{was.theme!=values.theme,L" theme"}};
+        for (auto [changed,field]:fields) if (changed) text+=field;
+        return text;
+    };
     std::vector<uintptr_t> owners;
     for (auto const& [node,values]:saved.changes) {
         auto const& previous=saved.nodes[node];
@@ -14345,12 +14430,17 @@ bool RootLayoutUnchanged(Root& root) {
                 return onlyDesired && state.templateValues &&
                        state.templateValues->root==previous.element;
             });
-        if (plate==root.statePlates.end() || plate->blocked || !plate->templateValues ||
-            !plate->buttonOwner) return false;
+        if (plate==root.statePlates.end()) {
+            // The attention animation moves layout inside its button every frame; the button's own slot is unchanged.
+            if (auto* owner=AttentionOwner(root,previous.element)) { NoteAttentionAbsorbed(owner->identity,previous); continue; }
+            return reject(describe(previous,values));
+        }
+        if (plate->blocked || !plate->templateValues || !plate->buttonOwner)
+            return reject(L"untracked plate "+describe(previous,values));
         if(plate->trayHighlight) {owners.push_back(plate->buttonOwner);continue;}
         auto source=std::find_if(root.sources.begin(),root.sources.end(),
             [&](auto const& value) { return value.identity==plate->buttonOwner; });
-        if (source==root.sources.end() || source->life==Root::Source::Life::Retired) return false;
+        if (source==root.sources.end() || source->life==Root::Source::Life::Retired) return reject(L"plate owner retired");
         owners.push_back(plate->buttonOwner);
     }
     for (auto& [node,values]:saved.changes) saved.nodes[node].values=std::move(values);
@@ -14375,6 +14465,15 @@ void RememberRootLayout(Root& root) {
     root.layout=std::move(saved);
 }
 
+// Thirty notification-driven full refreshes within a second is a storm (Windows' tray churn gives about three). One
+// line per such second names what the layout check rejected last, so a live log can tell which node drives it.
+void NoteFullRefresh(Root& root) {
+    ULONGLONG second = GetTickCount64() / 1000;
+    if (root.refreshStorm.second != second) root.refreshStorm = {second, 0};
+    if (++root.refreshStorm.count == 30)
+        Wh_Log(L"[UWPOS] layout storm: 30 full refreshes within a second; last reject: %ls", root.layoutReject.c_str());
+}
+
 void OnLayout(winrt::weak_ref<FrameworkElement> const& weak, bool notification) {
     ActiveScope active;
     if (g_stopping || GetCurrentThreadId() != g_ownerThread || g_busy) return;
@@ -14385,6 +14484,7 @@ void OnLayout(winrt::weak_ref<FrameworkElement> const& weak, bool notification) 
         if (root.frame != frame) continue;
         try {
             if (!notification || !RootLayoutUnchanged(root)) {
+                if (notification) NoteFullRefresh(root);
                 Refresh(root);
                 RememberRootLayout(root);
             }
