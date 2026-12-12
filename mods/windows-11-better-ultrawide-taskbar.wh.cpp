@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.4.16
+// @version         0.4.17
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -269,8 +269,9 @@ All models offer convex circle, convex squircle, concave, and raised-lip surface
 profiles. Magnification, color fringing, and micro-distortion
 can be combined with any model. **Corner boost** strengthens the corners;
 **Edge ripple** and **Ripple spacing** add a structured wave along the edge.
-**Capture edge softness** eases displaced samples back inside the captured area;
-0 retains clamped sampling.
+**Capture edge softness** sets how far a refracted sample that runs head-on past
+the captured area (the far rim) fades back to the unrefracted color; samples that
+leave at an angle stop at the capture's edge. 0 retains clamped sampling.
 
 **Lighting** offers Original, Rich specular, or Directional rim. The directional
 rim has angle, strength, and color-saturation controls. Finish controls include
@@ -6776,28 +6777,35 @@ float ellipticalDistanceForCorners(float2 p, float2 size, float4 radiiX,
 float intersectedDistance(float2 pixel, float4 nativeRect,
                           float4 nativeRadiiX, float nativeYOverX,
                           float4 clipRect, float2 clipRadius, bool continuous) {
+    float distance;
     if (nativeYOverX < 0) { // The hover lens: its clip united with the pointer blob, nativeRect = (x, y, radius, goo).
-        if (clipRect.z <= 0 || clipRect.w <= 0) return 1e6; // Nothing to draw (the blob alone with animation effects off).
-        float4 hoverRadiiX = clipRadius.x;
-        float4 hoverRadiiY = clipRadius.y;
-        float d = ellipticalDistanceForCorners(pixel - clipRect.xy, clipRect.zw, hoverRadiiX, hoverRadiiY);
-        if (nativeRect.z <= 0) return d;
-        float blob = length(pixel - nativeRect.xy) - nativeRect.z;
-        float k = max(nativeRect.w, 0.5); // The gooey threshold: a neck forms where the shapes come within k pixels.
-        float h = saturate(0.5 + 0.5 * (blob - d) / k);
-        return lerp(blob, d, h) - k * h * (1 - h); // Polynomial smooth minimum.
+        if (clipRect.z <= 0 || clipRect.w <= 0) distance = 1e6; // Nothing to draw (the blob alone with animation effects off).
+        else {
+            float4 hoverRadiiX = clipRadius.x;
+            float4 hoverRadiiY = clipRadius.y;
+            float d = ellipticalDistanceForCorners(pixel - clipRect.xy, clipRect.zw, hoverRadiiX, hoverRadiiY);
+            if (nativeRect.z <= 0) distance = d;
+            else {
+                float blob = length(pixel - nativeRect.xy) - nativeRect.z;
+                float k = max(nativeRect.w, 0.5); // The gooey threshold: a neck forms where the shapes come within k pixels.
+                float h = saturate(0.5 + 0.5 * (blob - d) / k);
+                distance = lerp(blob, d, h) - k * h * (1 - h); // Polynomial smooth minimum.
+            }
+        }
+    } else {
+        float nativeDistance = continuous ? continuousDistanceFor(
+            pixel - nativeRect.xy, nativeRect.zw, cornerValue(pixel - nativeRect.xy, nativeRadiiX)) :
+            ellipticalDistanceForCorners(
+            pixel - nativeRect.xy, nativeRect.zw, nativeRadiiX,
+            nativeRadiiX * nativeYOverX);
+        float4 clipRadiiX = clipRadius.x;
+        float4 clipRadiiY = clipRadius.y;
+        float clipDistance = ellipticalDistanceForCorners(
+            pixel - clipRect.xy, clipRect.zw, clipRadiiX, clipRadiiY);
+        // Intersection SDF: the furthest outside (or least inside) constituent wins.
+        distance = max(nativeDistance, clipDistance);
     }
-    float nativeDistance = continuous ? continuousDistanceFor(
-        pixel - nativeRect.xy, nativeRect.zw, cornerValue(pixel - nativeRect.xy, nativeRadiiX)) :
-        ellipticalDistanceForCorners(
-        pixel - nativeRect.xy, nativeRect.zw, nativeRadiiX,
-        nativeRadiiX * nativeYOverX);
-    float4 clipRadiiX = clipRadius.x;
-    float4 clipRadiiY = clipRadius.y;
-    float clipDistance = ellipticalDistanceForCorners(
-        pixel - clipRect.xy, clipRect.zw, clipRadiiX, clipRadiiY);
-    // Intersection SDF: the furthest outside (or least inside) constituent wins.
-    return max(nativeDistance, clipDistance);
+    return distance;
 }
 float bevelHeightFor(float inside, float depthRadius) {
     if (surfaceProfile < 0.5) {
@@ -6877,9 +6885,11 @@ void glassRefraction(inout Glass g, float2 gradient, float height, float bevel,
 // The dock surface's field. With an outline, only the field changes: depth, radial terms and the
 // lighting's top bias keep the hull's visible band.
 float glassField(float2 p, float2 halfExtent, float4 radii, bool optical) {
-    if (bodyMode == 0 && dockShape.x != 0) return dockOutlineDistance(p + center, optical);
-    return optical ? opticalDistanceForCorners(p, halfExtent, radii) :
-                     roundedDistanceForCorners(p, halfExtent, radii);
+    float field;
+    if (bodyMode == 0 && dockShape.x != 0) field = dockOutlineDistance(p + center, optical);
+    else field = optical ? opticalDistanceForCorners(p, halfExtent, radii) :
+                           roundedDistanceForCorners(p, halfExtent, radii);
+    return field;
 }
 Glass glassAt(float2 p, float2 halfExtent, float4 radii, float depthRadius,
               float refractionAmount, float shiftGain, float radialGain,
@@ -6892,14 +6902,19 @@ Glass glassAt(float2 p, float2 halfExtent, float4 radii, float depthRadius,
     float lensZ = min(model > 0.5 && model < 1.5 ? bezelWidth : depthRadius,
                       min(halfExtent.x, halfExtent.y));
     float hCenter = bevelHeightFor(opticalInside, lensZ);
-    float2 gradient = float2(
-        bevelHeightFor(-glassField(p + float2(e, 0), halfExtent, radii, true), lensZ) -
-            bevelHeightFor(-glassField(p - float2(e, 0), halfExtent, radii, true), lensZ),
-        bevelHeightFor(-glassField(p + float2(0, e), halfExtent, radii, true), lensZ) -
-            bevelHeightFor(-glassField(p - float2(0, e), halfExtent, radii, true), lensZ)) / (2 * e);
+    float right = glassField(p + float2(e, 0), halfExtent, radii, true), left = glassField(p - float2(e, 0), halfExtent, radii, true);
+    float down = glassField(p + float2(0, e), halfExtent, radii, true), up = glassField(p - float2(0, e), halfExtent, radii, true);
+    float2 gradient = float2(bevelHeightFor(-right, lensZ) - bevelHeightFor(-left, lensZ),
+                             bevelHeightFor(-down, lensZ) - bevelHeightFor(-up, lensZ)) / (2 * e);
+    // The refraction takes the chain rule, the profile's slope at the pixel's own depth times the field's gradient:
+    // taps that cross a curved outline sideways would make it jump from pixel to pixel. The lighting and the colour
+    // fringe keep the taps'.
+    float2 depthGradient = -float2(right - left, down - up) / (2 * e) *
+        (bevelHeightFor(opticalInside + e, lensZ) - bevelHeightFor(opticalInside - e, lensZ)) / (2 * e);
     g.depth = smoothstep(0, max(lensZ, 0.5), opticalInside);
-    glassRefraction(g, gradient, hCenter, lensZ, p, halfExtent,
+    glassRefraction(g, depthGradient, hCenter, lensZ, p, halfExtent,
                     refractionAmount, shiftGain, radialGain);
+    g.normal = normalize(float3(-gradient, 1));
     g.edge = edgeEnvelope(g.inside, halfExtent, edgeGain);
     return g;
 }
@@ -6945,8 +6960,23 @@ float glassNoise(float2 p) {
 }
 float2 boundedSample(float2 original, float2 candidate) {
     if (boundaryFade <= 0) return candidate;
+    // A shift that outruns the capture stops on its own ray at the capture's edge. Near the rim the shift is twice the
+    // capture's height, so falling back onto the pixel instead cut the refraction off in a hard seam wherever the ray
+    // turned toward the edge (an Edge arc end's wall turning into its flare). An axis the shift doesn't move along
+    // never stops it, so a wall through the capture's first row keeps its sideways shift.
+    float2 shift = candidate - original;
+    float2 room = shift != 0 ? max(shift > 0 ? imageSize - original : original, 0) / max(abs(shift), 1e-6) : 1;
+    return original + shift * min(1, min(room.x, room.y));
+}
+// How much of the pixel's own colour replaces a sample whose ray runs past the capture's edge head-on: there it still
+// fades back onto the pixel, as the far rim has always shown. A colour blend, so no sample sweeps across the capture.
+float boundaryHome(float2 original, float2 candidate) {
+    float2 shift = candidate - original;
     float2 outside = max(0.5 - candidate, candidate - (imageSize - 0.5));
-    return lerp(candidate, original, smoothstep(0, max(boundaryFade, 0.5), max(outside.x, outside.y)));
+    // Per axis, so the weight stays continuous past a capture corner, where the axis the ray leaves by switches.
+    float2 axes = smoothstep(0.7, 0.95, abs(shift) / max(length(shift), 1e-6)) *
+                  smoothstep(0, max(boundaryFade, 0.5), outside);
+    return boundaryFade <= 0 ? 0 : max(axes.x, axes.y);
 }
 float3 sharpColor(float2 original, float2 candidate) {
     float4 value = backdrop.SampleLevel(linearClamp, candidate / imageSize, 0);
@@ -6983,6 +7013,14 @@ float3 refractedBackdrop(float2 pixel, Glass g, float2 localPoint, float2 halfEx
             blurredColor(bluePixel).b);
         sharp = lerp(sharp, blurred, 1 - g.edge * frostEdge);
     }
+    float home = boundaryHome(pixel, samplePixel);
+    float3 homes = chroma > 0.001 ? float3(boundaryHome(pixel, samplePixel + chromaShift), home,
+                                           boundaryHome(pixel, samplePixel - chromaShift)) : home;
+    if (any(homes > 0)) {
+        float3 own = backdrop.SampleLevel(linearClamp, pixel / imageSize, 0).rgb;
+        if (blurAmount > 0.001) own = lerp(own, blurredColor(pixel), 1 - g.edge * frostEdge);
+        sharp = lerp(sharp, own, homes);
+    }
     return sharp;
 }
 float directionalRim(Glass g) {
@@ -7012,8 +7050,7 @@ float3 glassLighting(Glass g, float2 pixel, float2 p, float2 halfExtent, out flo
         normalize(normalize(float3(-0.3, -0.5, 1)) + view))), 50) * 0.3;
     if (lighting > 0.5 && lighting < 1.5) {
         highlight += pow(saturate(dot(g.normal, normalize(float3(0.1, 0.3, 1)))), 6) * 0.1;
-        highlight += pow(saturate(dot(g.normal,
-            normalize(normalize(float3(0, 0.9, 0.4)) + view))), 120) * 0.6;
+        // The reference's fourth light, (0, 0.9, 0.4) at power 120, is left out: it drew a thin line along a rim facing down.
     }
     highlight = lighting > 1.5 ? directionalRim(g) * rimOpacity : highlight * specular;
     highlight *= g.edge;
@@ -14985,7 +15022,14 @@ bool HookTaskbarViewSymbols(HMODULE module) {
         {LR"(public: virtual int __cdecl winrt::impl::produce<struct winrt::Taskbar::implementation::TaskbarElementAnimator,struct winrt::Microsoft::UI::Xaml::Controls::IElementAnimatorOverrides>::StartHideAnimation(void *,unsigned int))"},
         &HideAnimation_Original, HideAnimation_Hook,
     }, {
-        {LR"(public: __cdecl winrt::impl::consume_Windows_UI_Xaml_IUIElement9<struct winrt::Windows::UI::Xaml::Controls::Image>::StartAnimation(struct winrt::Windows::UI::Composition::ICompositionAnimationBase const &)const )"},
+        // MSVC COMDAT folding merges identical IUIElement9<T>::StartAnimation
+        // consumers; Taskbar.View.dll 2609.12001.100.0 dropped the Controls::Image
+        // alias while keeping UIElement and Controls::TextBlock.
+        {
+            LR"(public: __cdecl winrt::impl::consume_Windows_UI_Xaml_IUIElement9<struct winrt::Windows::UI::Xaml::UIElement>::StartAnimation(struct winrt::Windows::UI::Composition::ICompositionAnimationBase const &)const )",
+            LR"(public: __cdecl winrt::impl::consume_Windows_UI_Xaml_IUIElement9<struct winrt::Windows::UI::Xaml::Controls::Image>::StartAnimation(struct winrt::Windows::UI::Composition::ICompositionAnimationBase const &)const )",
+            LR"(public: __cdecl winrt::impl::consume_Windows_UI_Xaml_IUIElement9<struct winrt::Windows::UI::Xaml::Controls::TextBlock>::StartAnimation(struct winrt::Windows::UI::Composition::ICompositionAnimationBase const &)const )",
+        },
         &StartAnimation_Original, StartAnimation_Hook,
     }, {
         {LR"(public: __cdecl winrt::impl::consume_Microsoft_UI_Xaml_Controls_IElementAnimatorProtected<struct winrt::Taskbar::implementation::TaskbarElementAnimator>::OnHideAnimationCompleted(struct winrt::Windows::UI::Xaml::UIElement const &)const )"},
