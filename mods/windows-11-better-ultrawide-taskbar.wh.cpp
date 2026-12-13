@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.4.17
+// @version         0.5.0
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -14,16 +14,14 @@
 
 // Source code is published under The GNU General Public License v3.0.
 //
-// Portions of the liquid-glass profile are adapted from @ybouane/liquidglass.
+// The liquid-glass optical model (Snell's law refraction across a bezel height
+// profile and bilateral specular rim highlight) follows Kube's guide:
+// https://kube.io/blog/liquid-glass-css-svg/
+//
 // The Gaussian box-radius calculation is adapted from FastGaussianBlur:
 // Copyright (C) 2017-2022 Basile Fraboni
 // Copyright (C) 2014 Ivan Kutskir
-//
-// Layered refraction adapted from dashersw/liquid-glass-js:
-// Copyright (c) 2025 Armagan Amcalar
-// Bevel refraction, tint and interaction adapted from naughtyduk/liquidGL:
-// Copyright (c) NaughtyDuk
-// These upstream works are used under the MIT License:
+// This upstream work is used under the MIT License:
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to
 // deal in the Software without restriction, including without limitation the
@@ -114,8 +112,8 @@ icons and their highlights center in the shorter band. The dock's corners round
 at most half the tray band, so the dock corner radius slider ends there.
 **Whole group**, the default, centers the buttons, the gap, and the tray
 together. **Button area** centers Start through the last app button on the
-monitor, and the tray follows to their right. Every theme, the border line,
-and the Liquid shadow follow the layout and shape. They are saved as `layout`
+monitor, and the tray follows to their right. Every theme and the border line
+follow the layout and shape. They are saved as `layout`
 (`unified` or `separate`), `shape` (`island`, `edge` or `edgeArc`), `alignment`
 (`group` or `buttons`), `smallerTray` (`true` or `false`), `trayReduction`,
 `slantAngle` and `barDistance` in `[settings]`.
@@ -172,8 +170,7 @@ track while held.
 Toggle knobs slide to their new side, a segmented switch's knob slides to the
 selected segment, and the page card slides to the selected
 page, following Windows animation settings. The settings on the
-**Settings UI** page tune that glass. Panel blur, refraction, depth, and
-highlights apply to the panels and the glass controls. These values live in
+**Settings UI** page tune that glass. These values live in
 `[settings.ui]`. Saving only UI appearance does not rebuild the taskbar.
 Settings UI changes apply when you save, like the taskbar.
 The full-height sidebar contains the app header. The renderer applies the continuous
@@ -190,10 +187,11 @@ glass panels use continuous superellipse corners (44 DIP for the window, 32 DIP
 for panels), with antialiased coverage. The XAML host blends edge coverage
 against the raw desktop backdrop, and the opaque body stays custom-rendered.
 Maximized windows keep square corners.
-Settings UI glass also exposes refraction models, surface profiles, Snell thickness
-and refractive index, magnification, distortion, color fringing, lighting,    
-Fresnel reflection, brightness, saturation, and panel opacity. These controls affect
-the floating panels and the glass controls independently of the taskbar.
+Settings UI glass mirrors the same optical model as Liquid glass — surface profile,
+bezel width, glass thickness, refractive index, refraction scale, chromatic aberration,
+blur, glass body vibrancy/brightness/tint, and directional specular highlight — plus
+**Panel opacity**, affecting the floating panels and glass controls independently of the
+taskbar.
 This is the mod's only settings file; Windhawk has no separate customization
 values. The first click creates a missing file from built-in defaults.
 The `[settings]`, `[settings.button]`, `[settings.liquid]`, `[settings.tray]`,
@@ -211,7 +209,7 @@ the mod off and on in Windhawk after editing the file outside the GUI, or use
 To reset all settings, remove the file and turn the mod off and on in Windhawk.
 Opening the editor never overwrites an existing file.
 
-Expert optics and the highlight's motion values are grouped behind disclosure controls. **Preview Liquid glass**
+The highlight's motion values are grouped behind a disclosure control. **Preview Liquid glass**
 changes only the draft theme; Save & apply still controls when the taskbar changes.
 Invalid numbers and colors show an inline explanation while the preview keeps
 the last valid value. The window adapts to Windows text size, using a shorter
@@ -245,54 +243,34 @@ a separate shared padding and radius for all tray icons. These geometry controls
 preserve icon layout and native button hit targets. High contrast keeps every
 native plate and turns Elevated highlights off.
 
-Liquid glass includes the reference site's Regular, Frosted, and Dark presets.
-Regular is the reference defaults with no backdrop blur; Frosted adds it, and
-Dark also dims the backdrop. Choose Custom to use the individual optical
-parameters.
+Liquid glass uses a single optical model evaluated directly in HLSL, following
+[Kube's liquid-glass refraction and specular highlight formulation](https://kube.io/blog/liquid-glass-css-svg/):
 
-Under Custom, **Refraction model** offers the original Biconvex approximation,
-**Snell's law**, **Dome magnifier**, **Layered refraction**, and **Bevel lens**. Snell traces a single air-to-glass
-refraction toward the background plane; it is not a complete multi-surface lens
-simulation. Its **Bezel width**, **Glass thickness**, and **Refractive index**
-are independent. An index of 1.00 is neutral; ordinary glass is approximately
-1.50. The same decimal value is stored in TOML. The profile construction follows
-[Kube's optical explanation](https://kube.io/blog/liquid-glass-css-svg/), evaluated
-directly in HLSL rather than using SVG displacement images.
+- **Surface profile** chooses the cross-section of the curved bezel: **Convex circle**,
+  **Convex squircle** (default), **Concave**, or **Raised lip**.
+- **Bezel width**, **Glass thickness**, and **Refractive index** define the glass slab
+  and single air-to-glass Snell's law refraction toward the background plane. An index
+  of 1.00 is neutral; ordinary glass is approximately 1.50.
+- **Refraction & blur** controls **Refraction** (100% is physical; 0% turns refraction
+  off), a **Chromatic aberration** switch with **Aberration strength** (RGB dispersion
+  along the curved bevel, blue refracting more strongly than red), **Blur** (Gaussian
+  backdrop blur applied before refraction), and a **Crisp blurred rim** switch (shown
+  when blur is above 0%) that keeps the curved bevel sharper than the frosted interior.
+  Refracted samples that leave the captured taskbar strip mirror back smoothly at the
+  capture edge.
+- **Glass body** provides a **Glass body adjustments** switch gating interior **Vibrancy**
+  (color saturation), **Brightness**, translucent **Body tint**, and **Body tint color**
+  (**Adaptive** tints white in light mode and smoked dark in dark mode, or pick **White**,
+  **Dark**, or a **Custom** `#RRGGBB` color).
+- **Specular highlight** adds a 2-DIP directional rim highlight controlled by **Light
+  angle**, **Specular opacity**, and **Specular saturation**, plus an **Asymmetric rim**
+  switch gating **Opposite rim** (off lights both edges equally) and a **Grazing Fresnel**
+  switch gating **Fresnel strength** (subtle all-around grazing sheen along the bevel).
+  Turning any enhancement switch off collapses its sliders while keeping their values saved.
 
-Layered refraction combines a broad edge bend with a narrower curled rim,
-adapted from [liquid-glass-js](https://github.com/dashersw/liquid-glass-js).
-Bevel lens concentrates distortion along a pronounced bevel, adapted from
-[liquidGL](https://github.com/naughtyduk/liquidGL). Both use **Bezel width** and
-**Rim refraction**; Layered adds **Rim width**, while Bevel adds **Bevel sharpness**.
-
-All models offer convex circle, convex squircle, concave, and raised-lip surface
-profiles. Magnification, color fringing, and micro-distortion
-can be combined with any model. **Corner boost** strengthens the corners;
-**Edge ripple** and **Ripple spacing** add a structured wave along the edge.
-**Capture edge softness** sets how far a refracted sample that runs head-on past
-the captured area (the far rim) fades back to the unrefracted color; samples that
-leave at an angle stop at the capture's edge. 0 retains clamped sampling.
-
-**Lighting** offers Original, Rich specular, or Directional rim. The directional
-rim has angle, strength, and color-saturation controls. Finish controls include
-overall saturation and cool glass tint. **Shadow** controls the dock's opacity,
-softness, and vertical offset; its mask follows the native dock animation and
-cannot extend beyond the taskbar's window area. The original optical model
-remains the default, with the new tint, saturation adjustment, distortion,
-magnification, and shadow disabled.
-
-**Highlight width** and **Highlight softness** shape the edge light independently
-of refraction. Width 0 retains automatic sizing. **Polished edge** controls sharp
-detail around a frosted center. **Color dispersion** can follow refraction, so
-Snell's neutral index also removes color fringing. **Tint color** accepts a
-`#RRGGBB` color; **Tint strength** controls its effect without adding a white fill.
-
-**Fluid response** follows pointer motion and settles when it stops. **Moving
-glints** can travel along the edge, or follow the pointer across the dock
-surface, brightest at the edge and fading out when the pointer leaves. Both
-default off, respect Windows' animation preference, and leave controls and click
-targets in place. These controls are also available independently under
-**Settings UI**, where they apply to the floating panels and the glass controls.
+All of these controls are mirrored independently under **Settings UI** for the
+editor's floating panels and glass controls, where interactive glass buttons, switches,
+sliders, and inputs also show a subtle localized pointer shimmer while hovered or pressed.
 
 The **Taskbar height and icon size** mod is detected automatically. When using
 it, set that mod's taskbar height to:
@@ -310,7 +288,6 @@ setting.
 */
 // ==/WindhawkModReadme==
 
-// No button width, label, button-transform, easing, or divider overrides.
 #include <windhawk_utils.h>
 #include <atomic>
 #include <cmath>
@@ -423,7 +400,7 @@ extern "C" HRESULT __stdcall CreateDirect3D11DeviceFromDXGIDevice(
     IDXGIDevice*, IInspectable**);
 
 constexpr double kGap = 12;
-constexpr double kBarGap = 12; // Separate's default Bar distance.
+constexpr double kBarGap = 12;
 constexpr double kDockPadding = 8;
 constexpr double kDockInnerMargin = 4;
 constexpr float kEditorWindowRadius = 44;
@@ -443,24 +420,17 @@ constexpr UINT_PTR kCatalogSearchTimerId = 56;
 constexpr UINT kEditorThemeMessage = WM_APP + 57;
 constexpr UINT kEditorBackdropSourcesMessage = WM_APP + 58;
 constexpr UINT kRefreshPlateFillsMessage = WM_APP + 60;
-constexpr UINT_PTR kEditorBackdropTimerId = 58; // The editor's 250 ms sampler: windows behind the glass, renderer health, the preview's text tone.
+constexpr UINT_PTR kEditorBackdropTimerId = 58;
 constexpr UINT_PTR kDiscoveryTimerId = 59;
 constexpr UINT_PTR kApplySettingsTimerId = 60;
 constexpr UINT_PTR kLiquidTimerId = 45;
-// A transient measurement fails a handful of consecutive layout passes at most;
-// an unsupported build fails every one. Tune down if a broken tree costs too many
-// tree walks, up if a slow startup transition needs longer to settle.
 constexpr unsigned kRefreshRetryLimit = 10;
-// One lens per realized task button; UpdateFollower already refuses more than 64.
 #define UW_BUTTON_LENS_CAP 64
 #define UW_STRINGIZE_IMPL(value) #value
 #define UW_STRINGIZE(value) UW_STRINGIZE_IMPL(value)
 constexpr size_t kMaxButtonLenses = UW_BUTTON_LENS_CAP;
-// An outline's corners over all its polygons: Separate Edge arc with inner arcs needs eight per bar.
 #define UW_DOCK_CORNER_CAP 16
 constexpr size_t kMaxDockCorners = UW_DOCK_CORNER_CAP;
-// The elevation border's alpha bytes (Tray Agenda's gradient), as the compositor plate and the shader's hover-lens rim
-// read them: one source, so the two rims cannot drift. Byte values, divided by 255 in HLSL.
 #define UW_ELEVATION_LIGHT_TOP 8
 #define UW_ELEVATION_LIGHT_BOTTOM 16
 #define UW_ELEVATION_DARK_TOP 40
@@ -475,18 +445,18 @@ std::atomic<bool> g_dockingDisabled{};
 std::atomic<bool> g_taskbarViewHookStarted{};
 std::atomic<bool> g_taskbarViewReady{};
 ATOM g_windowClass{};
-bool g_busy{};  // Owner thread only.
+bool g_busy{};
 bool g_explorer{};
-bool g_preparingLiquid{};  // Owner thread only.
-bool g_liquidPreparePending{};  // Owner thread only.
-bool g_itemStateRefreshPending{};  // Owner thread only.
-bool g_liquidTimerArmed{};  // Owner thread only.
+bool g_preparingLiquid{};
+bool g_liquidPreparePending{};
+bool g_itemStateRefreshPending{};
+bool g_liquidTimerArmed{};
 UINT g_discoverMessage{};
-std::set<HWND> g_pendingDiscovery; // Taskbar UI thread only.
+std::set<HWND> g_pendingDiscovery;
 enum class DockTheme { Native, Glass, Frosted, Liquid };
 enum class FontColorMode { Default, Light, Dark, Adaptive };
 DockTheme g_theme{};
-struct DockBorder { winrt::Windows::UI::Color color{}; float width{}; }; // width in DIP; 0 = no border
+struct DockBorder { winrt::Windows::UI::Color color{}; float width{}; };
 DockBorder g_dockBorder{};
 FontColorMode g_fontColorMode{};
 ULONGLONG g_adaptiveWindowMs{2000};
@@ -497,8 +467,6 @@ double g_trayHighlightPadding{8},g_trayHighlightRadius{12};
 double g_dockEdgeDistance{4};
 bool g_buttonElevation{true};
 bool g_buttonHighlight{true};
-// The travelling highlight's motion: Framer's rect spring (150/20, mass 1), the blob's size as a share of the plate's
-// height, and how many button widths it travels before it jumps instead.
 struct HighlightTuning { float stiffness{150}, damping{20}, jumpWidths{2}, blobSize{0.25f}; } g_highlightTuning;
 bool g_grayscaleTrayIcons{};
 struct TrayIconFiles {
@@ -510,7 +478,6 @@ struct TrayIconFiles {
 using TrayOverrides = std::map<std::wstring, TrayIconFiles>;
 TrayOverrides g_customTrayIcons;
 
-// Holds off the teardown in Wh_ModBeforeUninit while a hook or callback runs.
 struct ActiveScope {
     ActiveScope() { ++g_active; }
     ~ActiveScope() { --g_active; }
@@ -520,7 +487,6 @@ struct RetiringScope {
     ~RetiringScope() { --g_retiring; }
 };
 
-// Local settings are loaded at startup and applied on the taskbar's UI thread.
 namespace settingsjson = winrt::Windows::Data::Json;
 std::wstring g_settingsPath;
 std::string g_appliedSettingsDocument;
@@ -678,62 +644,47 @@ settingsjson::JsonObject ReadLocalSettings(std::wstring const& path) {
     }
 }
 
-// Segmented holds a choice like Choice and shows it as a row of segments.
 enum class SettingKind { Choice, Number, Toggle, Color, Segmented };
 struct SettingChoice { PCWSTR value; PCWSTR label; };
 constexpr SettingChoice kThemeChoices[]{
     {L"native", L"Windows"}, {L"glass", L"Glass"},
     {L"frosted", L"Frosted glass"}, {L"liquid", L"Liquid glass"}};
 constexpr SettingChoice kBorderColorChoices[]{{L"black", L"Black"}, {L"grey", L"Grey"}, {L"white", L"White"}, {L"custom", L"Custom"}};
+constexpr SettingChoice kBodyTintColorChoices[]{{L"auto", L"Adaptive"}, {L"white", L"White"}, {L"dark", L"Dark"}, {L"custom", L"Custom"}};
 constexpr SettingChoice kFontChoices[]{
     {L"default", L"Windows"}, {L"light", L"Light"},
     {L"dark", L"Dark"}, {L"adaptive", L"Adaptive"}};
-constexpr SettingChoice kPresetChoices[]{
-    {L"custom", L"Custom"}, {L"regular", L"Regular"},
-    {L"frosted", L"Frosted"}, {L"dark", L"Dark"}};
-constexpr SettingChoice kRefractionChoices[]{
-    {L"biconvex", L"Biconvex"}, {L"snell", L"Snell's law"},
-    {L"dome", L"Dome magnifier"}, {L"layered", L"Layered refraction"},
-    {L"bevel", L"Bevel lens"}};
-constexpr SettingChoice kDispersionChoices[]{{L"independent", L"Independent"}, {L"coupled", L"With refraction"}};
-constexpr SettingChoice kGlintChoices[]{{L"off", L"Off"}, {L"animated", L"Animated"}, {L"pointer", L"Follow pointer"}};
 constexpr SettingChoice kSurfaceChoices[]{
     {L"circle", L"Convex circle"}, {L"squircle", L"Convex squircle"},
     {L"concave", L"Concave"}, {L"lip", L"Raised lip"}};
-constexpr SettingChoice kLightingChoices[]{
-    {L"original", L"Original"}, {L"rich", L"Rich specular"},
-    {L"rim", L"Directional rim"}};
 constexpr SettingChoice kShapeChoices[]{{L"island", L"Island"}, {L"edge", L"Edge"}, {L"edgeArc", L"Edge arc"}};
 constexpr SettingChoice kAlignmentChoices[]{{L"group", L"Whole group"}, {L"buttons", L"Button area"}};
 constexpr SettingChoice kLayoutChoices[]{{L"unified", L"Unified"}, {L"separate", L"Separate"}};
-// A row is enabled while another row is at one of these choice values or, with no value, switched on or above 0.
 struct SettingNeed { PCWSTR key = nullptr; PCWSTR values[3]{}; };
 struct SettingField {
     PCWSTR key;
     PCWSTR label;
     SettingKind kind;
     int page;
-    int defaultValue = 0; // Number, boolean, or choice index.
+    int defaultValue = 0;
     int minimum = 0;
     int maximum = 0;
     std::span<const SettingChoice> choices{};
     double displayDivisor = 1;
-    PCWSTR section = nullptr; // The title of the editor section this row opens.
+    PCWSTR section = nullptr;
     PCWSTR help = nullptr;
-    PCWSTR mirrorOf = nullptr; // The Liquid row whose glass option this UI row sets for the panels and controls.
-    SettingNeed needs[2]{}; // Both must hold. A row that mirrors a Liquid row takes that row's needs, over the UI rows.
+    PCWSTR mirrorOf = nullptr;
+    SettingNeed needs[3]{};
     constexpr SettingField Needs(PCWSTR key, PCWSTR a = nullptr, PCWSTR b = nullptr, PCWSTR c = nullptr) const {
-        if (needs[1].key) throw std::logic_error("A row holds two needs");
+        if (needs[2].key) throw std::logic_error("A row holds three needs");
         auto row = *this;
-        row.needs[needs[0].key ? 1 : 0] = {key, {a, b, c}};
+        row.needs[!needs[0].key ? 0 : !needs[1].key ? 1 : 2] = {key, {a, b, c}};
         return row;
     }
     constexpr SettingField Mirrors(PCWSTR key) const { auto row = *this; row.mirrorOf = key; return row; }
     constexpr SettingField Opens(PCWSTR title) const { auto row = *this; row.section = title; return row; }
     constexpr SettingField Help(PCWSTR text) const { auto row = *this; row.help = text; return row; }
 };
-constexpr PCWSTR kUiGlassHelp = L"Applies to the floating panels and the glass controls.";
-// The editor shows each page's rows in this order.
 constexpr SettingField kSettingFields[]{
     SettingField{L"theme", L"Dock theme", SettingKind::Choice, 0, 0, 0, 0, kThemeChoices}.Opens(L"Style & color"),
     {L"fontColor", L"Text color", SettingKind::Choice, 0, 0, 0, 0, kFontChoices},
@@ -769,7 +720,7 @@ constexpr SettingField kSettingFields[]{
     SettingField{L"buttonVerticalPadding", L"Button vertical padding (DIP)", SettingKind::Number, 0, 4, 0, 100}
         .Help(L"Space above and below each button background. Icons and click targets keep their native size."),
     SettingField{L"edgeDistance", L"Distance from screen edge (DIP)", SettingKind::Number, 0, 4, 0, 100}
-        .Needs(L"shape", L"island"),  // Edge and Edge arc sit on the screen edge.
+        .Needs(L"shape", L"island"),
     SettingField{L"button.elevation", L"Elevated highlights", SettingKind::Toggle, 0, 1}.Opens(L"Buttons")
         .Help(L"App buttons and tray items get a flat fill under a 1-DIP border that fades from top to bottom while hovered, "
               L"pressed or in the foreground, in place of Windows’ plates. Works with every dock theme; off in high contrast."),
@@ -792,83 +743,52 @@ constexpr SettingField kSettingFields[]{
     SettingField{L"tray.enabled", L"Enable custom tray icons", SettingKind::Toggle, 2, 1}
         .Help(L"Turning custom tray icons off keeps your choices saved."),
     SettingField{L"tray.grayscale", L"Use grayscale", SettingKind::Toggle, 2}.Needs(L"tray.enabled"),
-    SettingField{L"liquid.preset", L"Preset", SettingKind::Choice, 1, 0, 0, 0, kPresetChoices}.Opens(L"Material"),
-    SettingField{L"liquid.model", L"Refraction model", SettingKind::Choice, 1, 0, 0, 0, kRefractionChoices}
-        .Help(L"Biconvex curves the glass. Snell traces light through the surface. Dome magnifies. Layered adds a curled rim; Bevel concentrates distortion at the edge."),
-    SettingField{L"liquid.surface", L"Surface profile", SettingKind::Choice, 1, 0, 0, 0, kSurfaceChoices}.Opens(L"Surface")
-        .Help(L"Circle and squircle are convex; concave bends outward; raised lip blends convex and concave curves."),
-    SettingField{L"liquid.zRadius", L"Depth (DIP)", SettingKind::Number, 1, 40, 1, 100}
-        .Needs(L"liquid.model", L"biconvex", L"dome"),
-    SettingField{L"liquid.bezelWidth", L"Bezel width (DIP)", SettingKind::Number, 1, 12, 1, 100}
-        .Help(L"Width of the curved edge, independent of the glass base thickness."),
+    SettingField{L"liquid.surface", L"Surface profile", SettingKind::Choice, 1, 1, 0, 0, kSurfaceChoices}.Opens(L"Surface")
+        .Help(L"Cross-section of the curved bezel. Squircle transitions smoothly into the flat center; concave bends outward; raised lip blends both."),
+    SettingField{L"liquid.bezelWidth", L"Bezel width (DIP)", SettingKind::Number, 1, 16, 1, 100}
+        .Help(L"Width of the curved edge, clamped to half the glass’s thickness."),
     SettingField{L"liquid.thickness", L"Glass thickness (DIP)", SettingKind::Number, 1, 20, 1, 200}
-        .Needs(L"liquid.model", L"snell"),
+        .Help(L"Base thickness of the glass behind the curved bezel."),
     SettingField{L"liquid.refractiveIndex", L"Refractive index", SettingKind::Number, 1, 150, 100, 250, {}, 100}
-        .Needs(L"liquid.model", L"snell")
         .Help(L"1.00 does not bend light; ordinary glass is approximately 1.50."),
-    SettingField{L"liquid.refraction", L"Refraction (%)", SettingKind::Number, 1, 69, 0, 200}.Opens(L"Refraction"),
-    {L"liquid.magnification", L"Magnification (%)", SettingKind::Number, 1, 0, 0, 200},
-    {L"liquid.chromaticAberration", L"Color fringing (%)", SettingKind::Number, 1, 5, 0, 30},
-    {L"liquid.distortion", L"Micro-distortion (%)", SettingKind::Number, 1, 0, 0, 100},
-    SettingField{L"liquid.lighting", L"Lighting", SettingKind::Choice, 1, 0, 0, 0, kLightingChoices}.Opens(L"Lighting")
-        .Help(L"Original and Rich specular use Glass highlights. At 0%, the highlights are disabled; refraction and Fresnel remain independent."),
-    SettingField{L"liquid.specular", L"Glass highlights (%)", SettingKind::Number, 1, 0, 0, 100}
-        .Needs(L"liquid.lighting", L"original", L"rich"),
-    {L"liquid.edgeHighlight", L"Edge highlight (%)", SettingKind::Number, 1, 5, 0, 100},
-    {L"liquid.fresnel", L"Fresnel reflection (%)", SettingKind::Number, 1, 100, 0, 200},
-    SettingField{L"liquid.lightAngle", L"Rim light angle (degrees)", SettingKind::Number, 1, -60, -180, 180}
-        .Needs(L"liquid.lighting", L"rim"),
-    SettingField{L"liquid.rimOpacity", L"Rim light strength (%)", SettingKind::Number, 1, 40, 0, 100}
-        .Needs(L"liquid.lighting", L"rim"),
-    SettingField{L"liquid.rimSaturation", L"Rim color saturation (%)", SettingKind::Number, 1, 400, 0, 1000}
-        .Needs(L"liquid.lighting", L"rim"),
-    SettingField{L"liquid.opacity", L"Opacity (%)", SettingKind::Number, 1, 100, 0, 100}.Opens(L"Finish"),
-    {L"liquid.brightness", L"Brightness (%)", SettingKind::Number, 1, 0, -50, 50},
-    {L"liquid.blur", L"Blur (%)", SettingKind::Number, 1, 0, 0, 100},
-    {L"liquid.saturation", L"Saturation (%)", SettingKind::Number, 1, 0, -100, 100},
-    {L"liquid.tint", L"Cool glass tint (%)", SettingKind::Number, 1, 0, 0, 100},
-    SettingField{L"liquid.shadowOpacity", L"Shadow opacity (%)", SettingKind::Number, 1, 0, 0, 100}.Opens(L"Shadow")
-        .Help(L"Shadows follow the dock and are limited to the taskbar’s window area."),
-    SettingField{L"liquid.shadowBlur", L"Shadow softness (DIP)", SettingKind::Number, 1, 12, 0, 72}
-        .Needs(L"liquid.shadowOpacity"),
-    SettingField{L"liquid.shadowOffset", L"Shadow vertical offset (DIP)", SettingKind::Number, 1, 4, -40, 40}
-        .Needs(L"liquid.shadowOpacity"),
-    SettingField{L"liquid.rimRefraction", L"Rim refraction (%)", SettingKind::Number, 1, 50, 0, 200}.Opens(L"Edge shaping")
-        .Needs(L"liquid.model", L"layered", L"bevel"),
-    SettingField{L"liquid.rimWidth", L"Rim width (DIP)", SettingKind::Number, 1, 3, 1, 60}.Needs(L"liquid.model", L"layered"),
-    SettingField{L"liquid.bevelSharpness", L"Bevel sharpness", SettingKind::Number, 1, 10, 2, 32}
-        .Needs(L"liquid.model", L"bevel"),
-    {L"liquid.cornerBoost", L"Corner boost (%)", SettingKind::Number, 1, 0, 0, 100},
-    {L"liquid.rippleStrength", L"Edge ripple (%)", SettingKind::Number, 1, 0, 0, 100},
-    SettingField{L"liquid.rippleWavelength", L"Ripple spacing (DIP)", SettingKind::Number, 1, 12, 2, 100}
-        .Needs(L"liquid.rippleStrength"),
-    SettingField{L"liquid.edgeWidth", L"Highlight width (DIP; 0 = auto)", SettingKind::Number, 1, 0, 0, 100}
-        .Help(L"Width of the highlight, independent of refraction. 0 keeps automatic sizing."),
-    {L"liquid.edgeSoftness", L"Highlight softness (%)", SettingKind::Number, 1, 100, 10, 400},
-    SettingField{L"liquid.frostEdge", L"Polished edge (%)", SettingKind::Number, 1, 15, 0, 100}.Opens(L"Frost & color")
-        .Needs(L"liquid.blur")
-        .Help(L"Sharp detail retained at the edge of frosted glass. 0 frosts the entire surface."),
-    SettingField{L"liquid.dispersion", L"Color dispersion", SettingKind::Choice, 1, 0, 0, 0, kDispersionChoices}
-        .Help(L"With refraction links color fringing to the actual displacement of light."),
-    SettingField{L"liquid.dye", L"Tint color (#RRGGBB)", SettingKind::Color, 1, 0, 0, 0}.Needs(L"liquid.dyeStrength"),
-    {L"liquid.dyeStrength", L"Tint strength (%)", SettingKind::Number, 1, 0, 0, 100},
-    SettingField{L"liquid.fluidStrength", L"Fluid response (%)", SettingKind::Number, 1, 0, 0, 100}
-        .Opens(L"Interaction & glints")
-        .Help(L"Glass follows pointer motion and settles after it stops. Controls stay in place. Windows animation settings apply."),
-    SettingField{L"liquid.fluidRadius", L"Fluid reach (%)", SettingKind::Number, 1, 35, 5, 100}
-        .Needs(L"liquid.fluidStrength"),
-    SettingField{L"liquid.fluidViscosity", L"Fluid viscosity (%)", SettingKind::Number, 1, 65, 0, 100}
-        .Needs(L"liquid.fluidStrength"),
-    SettingField{L"liquid.glintMode", L"Moving glints", SettingKind::Choice, 1, 0, 0, 0, kGlintChoices}
-        .Help(L"Animated glints travel the glass edge. Follow pointer lights the glass surface under the pointer, "
-              L"brightest at the edge, and fades out when the pointer leaves. Windows animation settings apply."),
-    SettingField{L"liquid.glintStrength", L"Glint strength (%)", SettingKind::Number, 1, 15, 0, 100}
-        .Needs(L"liquid.glintMode", L"animated", L"pointer"),
-    SettingField{L"liquid.glintSpeed", L"Glint speed (%)", SettingKind::Number, 1, 50, 1, 100}
-        .Needs(L"liquid.glintMode", L"animated"),
-    SettingField{L"liquid.glintSize", L"Glint size (%)", SettingKind::Number, 1, 35, 5, 100}
-        .Needs(L"liquid.glintMode", L"animated", L"pointer"),
-    {L"liquid.boundaryFade", L"Capture edge softness (DIP)", SettingKind::Number, 1, 2, 0, 20},
+    SettingField{L"liquid.refraction", L"Refraction (%)", SettingKind::Number, 1, 100, 0, 200}.Opens(L"Refraction & blur")
+        .Help(L"Scale of Snell’s law displacement. 100% is physical; 0% turns refraction off."),
+    SettingField{L"liquid.aberrationEnabled", L"Chromatic aberration", SettingKind::Toggle, 1, 1}.Needs(L"liquid.refraction")
+        .Help(L"Separate RGB channels along the curved bezel (blue bends more than red). Turning this off keeps the strength saved."),
+    SettingField{L"liquid.aberration", L"Aberration strength (%)", SettingKind::Number, 1, 25, 0, 100}
+        .Needs(L"liquid.refraction").Needs(L"liquid.aberrationEnabled")
+        .Help(L"Amount of RGB separation along the curved bezel. 0% turns dispersion off."),
+    SettingField{L"liquid.blur", L"Blur (%)", SettingKind::Number, 1, 0, 0, 100}
+        .Help(L"Backdrop blur applied before refraction."),
+    SettingField{L"liquid.sharpRimBlur", L"Crisp blurred rim", SettingKind::Toggle, 1, 1}.Needs(L"liquid.blur")
+        .Help(L"Keep the curved bezel sharper than the frosted interior when blur is above 0%."),
+    SettingField{L"liquid.bodyEnabled", L"Glass body adjustments", SettingKind::Toggle, 1, 1}.Opens(L"Glass body")
+        .Help(L"Adjust interior color vibrancy, brightness, and translucent sheen. Turning this off keeps your slider values saved."),
+    SettingField{L"liquid.bodySaturation", L"Vibrancy (%)", SettingKind::Number, 1, 130, 0, 300}.Needs(L"liquid.bodyEnabled")
+        .Help(L"Color saturation across the glass body. 100% leaves interior colors unchanged."),
+    SettingField{L"liquid.bodyBrightness", L"Brightness (%)", SettingKind::Number, 1, 102, 50, 150}.Needs(L"liquid.bodyEnabled")
+        .Help(L"Luminosity multiplier across the glass body. 100% is neutral."),
+    SettingField{L"liquid.bodyTint", L"Body tint (%)", SettingKind::Number, 1, 6, 0, 100}.Needs(L"liquid.bodyEnabled")
+        .Help(L"Translucent tint blended across the glass body."),
+    SettingField{L"liquid.bodyTintColor", L"Body tint color", SettingKind::Choice, 1, 0, 0, 0, kBodyTintColorChoices}
+        .Needs(L"liquid.bodyEnabled").Needs(L"liquid.bodyTint")
+        .Help(L"Adaptive tints white in light mode and smoked dark in dark mode."),
+    SettingField{L"liquid.bodyTintCustomColor", L"Custom body tint (#RRGGBB)", SettingKind::Color, 1, 0, 0, 0}
+        .Needs(L"liquid.bodyEnabled").Needs(L"liquid.bodyTint").Needs(L"liquid.bodyTintColor", L"custom"),
+    SettingField{L"liquid.lightAngle", L"Light angle (degrees)", SettingKind::Number, 1, -60, -180, 180}.Opens(L"Specular highlight")
+        .Help(L"Direction the rim light shines toward. -60° lights the top-left edge from above."),
+    SettingField{L"liquid.rimOpacity", L"Specular opacity (%)", SettingKind::Number, 1, 40, 0, 100}
+        .Help(L"Strength of the white highlight along the glass rim."),
+    SettingField{L"liquid.rimSaturation", L"Specular saturation (%)", SettingKind::Number, 1, 400, 0, 1000}
+        .Help(L"Color saturation boost along the glass rim. 100% leaves rim colors unchanged."),
+    SettingField{L"liquid.asymmetricRim", L"Asymmetric rim", SettingKind::Toggle, 1, 1}
+        .Help(L"Light the facing edge more strongly than the opposite edge. Off lights both sides equally while keeping your slider saved."),
+    SettingField{L"liquid.rimBounce", L"Opposite rim (%)", SettingKind::Number, 1, 35, 0, 100}.Needs(L"liquid.asymmetricRim")
+        .Help(L"Highlight strength on the edge opposite the light. 100% lights both sides equally; 0% lights only the facing edge."),
+    SettingField{L"liquid.fresnelEnabled", L"Grazing Fresnel", SettingKind::Toggle, 1, 1}
+        .Help(L"Omnidirectional grazing reflection along the curved bevel so all edges stay subtly defined. Turning this off keeps the strength saved."),
+    SettingField{L"liquid.fresnel", L"Fresnel strength (%)", SettingKind::Number, 1, 25, 0, 100}.Needs(L"liquid.fresnelEnabled")
+        .Help(L"Strength of the grazing reflection along the curved bevel. 0% turns it off."),
     SettingField{L"ui.bodyBorder", L"Body border line", SettingKind::Toggle, 3, 1}.Opens(L"Window appearance"),
     SettingField{L"ui.bodyBorderColor", L"Border color", SettingKind::Choice, 3, 1, 0, 0, kBorderColorChoices}
         .Needs(L"ui.bodyBorder"),
@@ -879,110 +799,62 @@ constexpr SettingField kSettingFields[]{
     SettingField{L"ui.bodyBorderOpacity", L"Border opacity (%)", SettingKind::Number, 3, 100, 0, 100}.Needs(L"ui.bodyBorder"),
     SettingField{L"ui.panelOpacity", L"Panel opacity (%)", SettingKind::Number, 3, 100, 0, 100}
         .Help(L"Transparency of the floating panels. The main body remains opaque."),
-    SettingField{L"ui.glassEdgeHighlight", L"Edge highlight (%)", SettingKind::Number, 3, 0, 0, 100}
-        .Mirrors(L"liquid.edgeHighlight")
-        .Help(L"Edge glow on the floating panels and glass controls. 0% disables it."),
-    SettingField{L"ui.glassModel", L"Refraction model", SettingKind::Choice, 3, 0, 0, 0, kRefractionChoices}
-        .Mirrors(L"liquid.model").Opens(L"Glass shape"),
-    SettingField{L"ui.glassSurface", L"Surface profile", SettingKind::Choice, 3, 0, 0, 0, kSurfaceChoices}
-        .Mirrors(L"liquid.surface"),
-    SettingField{L"ui.panelRefraction", L"Glass refraction (%)", SettingKind::Number, 3, 100, 0, 200}
-        .Mirrors(L"liquid.refraction").Help(kUiGlassHelp),
-    SettingField{L"ui.panelDepth", L"Glass depth (DIP)", SettingKind::Number, 3, 40, 1, 100}.Mirrors(L"liquid.zRadius")
-        .Help(kUiGlassHelp),
-    SettingField{L"ui.glassBezelWidth", L"Bezel width (DIP)", SettingKind::Number, 3, 12, 1, 100}
+    SettingField{L"ui.glassSurface", L"Surface profile", SettingKind::Choice, 3, 1, 0, 0, kSurfaceChoices}
+        .Mirrors(L"liquid.surface").Opens(L"Glass surface"),
+    SettingField{L"ui.glassBezelWidth", L"Bezel width (DIP)", SettingKind::Number, 3, 16, 1, 100}
         .Mirrors(L"liquid.bezelWidth"),
     SettingField{L"ui.glassThickness", L"Glass thickness (DIP)", SettingKind::Number, 3, 20, 1, 200}
-        .Mirrors(L"liquid.thickness").Help(kUiGlassHelp),
+        .Mirrors(L"liquid.thickness"),
     SettingField{L"ui.glassRefractiveIndex", L"Refractive index", SettingKind::Number, 3, 150, 100, 250, {}, 100}
         .Mirrors(L"liquid.refractiveIndex"),
-    SettingField{L"ui.glassMagnification", L"Magnification (%)", SettingKind::Number, 3, 0, 0, 200}
-        .Mirrors(L"liquid.magnification").Help(kUiGlassHelp),
-    SettingField{L"ui.glassDistortion", L"Micro-distortion (%)", SettingKind::Number, 3, 0, 0, 100}
-        .Mirrors(L"liquid.distortion").Help(kUiGlassHelp),
-    SettingField{L"ui.glassChromaticAberration", L"Color fringing (%)", SettingKind::Number, 3, 0, 0, 30}
-        .Mirrors(L"liquid.chromaticAberration").Help(kUiGlassHelp),
-    SettingField{L"ui.glassLighting", L"Lighting", SettingKind::Choice, 3, 1, 0, 0, kLightingChoices}
-        .Mirrors(L"liquid.lighting").Opens(L"Lighting"),
-    SettingField{L"ui.panelHighlights", L"Glass highlights (%)", SettingKind::Number, 3, 5, 0, 100}
-        .Mirrors(L"liquid.specular").Help(kUiGlassHelp),
-    SettingField{L"ui.glassFresnel", L"Fresnel reflection (%)", SettingKind::Number, 3, 100, 0, 200}
-        .Mirrors(L"liquid.fresnel").Help(kUiGlassHelp),
+    SettingField{L"ui.panelRefraction", L"Refraction (%)", SettingKind::Number, 3, 100, 0, 200}
+        .Mirrors(L"liquid.refraction").Opens(L"Refraction & blur"),
+    SettingField{L"ui.glassAberrationEnabled", L"Chromatic aberration", SettingKind::Toggle, 3, 1}
+        .Mirrors(L"liquid.aberrationEnabled"),
+    SettingField{L"ui.glassAberration", L"Aberration strength (%)", SettingKind::Number, 3, 25, 0, 100}
+        .Mirrors(L"liquid.aberration"),
+    SettingField{L"ui.panelBlur", L"Blur (%)", SettingKind::Number, 3, 25, 0, 100}
+        .Mirrors(L"liquid.blur"),
+    SettingField{L"ui.glassSharpRimBlur", L"Crisp blurred rim", SettingKind::Toggle, 3, 1}
+        .Mirrors(L"liquid.sharpRimBlur"),
+    SettingField{L"ui.glassBodyEnabled", L"Glass body adjustments", SettingKind::Toggle, 3, 1}
+        .Mirrors(L"liquid.bodyEnabled").Opens(L"Glass body"),
+    SettingField{L"ui.glassBodySaturation", L"Vibrancy (%)", SettingKind::Number, 3, 130, 0, 300}
+        .Mirrors(L"liquid.bodySaturation"),
+    SettingField{L"ui.glassBodyBrightness", L"Brightness (%)", SettingKind::Number, 3, 102, 50, 150}
+        .Mirrors(L"liquid.bodyBrightness"),
+    SettingField{L"ui.glassBodyTint", L"Body tint (%)", SettingKind::Number, 3, 6, 0, 100}
+        .Mirrors(L"liquid.bodyTint"),
+    SettingField{L"ui.glassBodyTintColor", L"Body tint color", SettingKind::Choice, 3, 0, 0, 0, kBodyTintColorChoices}
+        .Mirrors(L"liquid.bodyTintColor"),
+    SettingField{L"ui.glassBodyTintCustomColor", L"Custom body tint (#RRGGBB)", SettingKind::Color, 3, 0, 0, 0}
+        .Mirrors(L"liquid.bodyTintCustomColor"),
     SettingField{L"ui.glassLightAngle", L"Light angle (degrees)", SettingKind::Number, 3, -60, -180, 180}
-        .Mirrors(L"liquid.lightAngle").Help(kUiGlassHelp),
-    SettingField{L"ui.glassRimOpacity", L"Rim light strength (%)", SettingKind::Number, 3, 40, 0, 100}
-        .Mirrors(L"liquid.rimOpacity").Help(kUiGlassHelp),
-    SettingField{L"ui.glassRimSaturation", L"Rim color saturation (%)", SettingKind::Number, 3, 400, 0, 1000}
-        .Mirrors(L"liquid.rimSaturation").Help(kUiGlassHelp),
-    SettingField{L"ui.panelBlur", L"Panel blur (%)", SettingKind::Number, 3, 25, 0, 100}.Mirrors(L"liquid.blur")
-        .Opens(L"Finish"),
-    SettingField{L"ui.glassBrightness", L"Brightness (%)", SettingKind::Number, 3, 0, -50, 50}.Mirrors(L"liquid.brightness")
-        .Help(kUiGlassHelp),
-    SettingField{L"ui.glassSaturation", L"Saturation (%)", SettingKind::Number, 3, 0, -100, 100}
-        .Mirrors(L"liquid.saturation").Help(kUiGlassHelp),
-    SettingField{L"ui.glassRimRefraction", L"Rim refraction (%)", SettingKind::Number, 3, 50, 0, 200}
-        .Mirrors(L"liquid.rimRefraction").Opens(L"Edge shaping").Help(kUiGlassHelp),
-    SettingField{L"ui.glassRimWidth", L"Rim width (DIP)", SettingKind::Number, 3, 3, 1, 60}.Mirrors(L"liquid.rimWidth")
-        .Help(kUiGlassHelp),
-    SettingField{L"ui.glassBevelSharpness", L"Bevel sharpness", SettingKind::Number, 3, 10, 2, 32}
-        .Mirrors(L"liquid.bevelSharpness").Help(kUiGlassHelp),
-    SettingField{L"ui.glassCornerBoost", L"Corner boost (%)", SettingKind::Number, 3, 0, 0, 100}
-        .Mirrors(L"liquid.cornerBoost").Help(kUiGlassHelp),
-    SettingField{L"ui.glassRippleStrength", L"Edge ripple (%)", SettingKind::Number, 3, 0, 0, 100}
-        .Mirrors(L"liquid.rippleStrength").Help(kUiGlassHelp),
-    SettingField{L"ui.glassRippleWavelength", L"Ripple spacing (DIP)", SettingKind::Number, 3, 12, 2, 100}
-        .Mirrors(L"liquid.rippleWavelength").Help(kUiGlassHelp),
-    SettingField{L"ui.glassEdgeWidth", L"Highlight width (DIP; 0 = auto)", SettingKind::Number, 3, 0, 0, 100}
-        .Mirrors(L"liquid.edgeWidth"),
-    SettingField{L"ui.glassEdgeSoftness", L"Highlight softness (%)", SettingKind::Number, 3, 100, 10, 400}
-        .Mirrors(L"liquid.edgeSoftness").Help(kUiGlassHelp),
-    SettingField{L"ui.glassFrostEdge", L"Polished edge (%)", SettingKind::Number, 3, 15, 0, 100}.Mirrors(L"liquid.frostEdge")
-        .Opens(L"Frost & color"),
-    SettingField{L"ui.glassDispersion", L"Color dispersion", SettingKind::Choice, 3, 0, 0, 0, kDispersionChoices}
-        .Mirrors(L"liquid.dispersion"),
-    SettingField{L"ui.glassDye", L"Tint color (#RRGGBB)", SettingKind::Color, 3, 0, 0, 0}.Mirrors(L"liquid.dye")
-        .Help(kUiGlassHelp),
-    SettingField{L"ui.glassDyeStrength", L"Tint strength (%)", SettingKind::Number, 3, 0, 0, 100}
-        .Mirrors(L"liquid.dyeStrength").Help(kUiGlassHelp),
-    SettingField{L"ui.glassFluidStrength", L"Fluid response (%)", SettingKind::Number, 3, 0, 0, 100}
-        .Mirrors(L"liquid.fluidStrength").Opens(L"Interaction & glints"),
-    SettingField{L"ui.glassFluidRadius", L"Fluid reach (%)", SettingKind::Number, 3, 35, 5, 100}
-        .Mirrors(L"liquid.fluidRadius").Help(kUiGlassHelp),
-    SettingField{L"ui.glassFluidViscosity", L"Fluid viscosity (%)", SettingKind::Number, 3, 65, 0, 100}
-        .Mirrors(L"liquid.fluidViscosity").Help(kUiGlassHelp),
-    SettingField{L"ui.glassGlintMode", L"Moving glints", SettingKind::Choice, 3, 0, 0, 0, kGlintChoices}
-        .Mirrors(L"liquid.glintMode"),
-    SettingField{L"ui.glassGlintStrength", L"Glint strength (%)", SettingKind::Number, 3, 15, 0, 100}
-        .Mirrors(L"liquid.glintStrength").Help(kUiGlassHelp),
-    SettingField{L"ui.glassGlintSpeed", L"Glint speed (%)", SettingKind::Number, 3, 50, 1, 100}.Mirrors(L"liquid.glintSpeed")
-        .Help(kUiGlassHelp),
-    SettingField{L"ui.glassGlintSize", L"Glint size (%)", SettingKind::Number, 3, 35, 5, 100}.Mirrors(L"liquid.glintSize")
-        .Help(kUiGlassHelp),
-    SettingField{L"ui.glassBoundaryFade", L"Capture edge softness (DIP)", SettingKind::Number, 3, 2, 0, 20}
-        .Mirrors(L"liquid.boundaryFade").Help(kUiGlassHelp),
+        .Mirrors(L"liquid.lightAngle").Opens(L"Specular highlight"),
+    SettingField{L"ui.glassRimOpacity", L"Specular opacity (%)", SettingKind::Number, 3, 40, 0, 100}
+        .Mirrors(L"liquid.rimOpacity"),
+    SettingField{L"ui.glassRimSaturation", L"Specular saturation (%)", SettingKind::Number, 3, 400, 0, 1000}
+        .Mirrors(L"liquid.rimSaturation"),
+    SettingField{L"ui.glassAsymmetricRim", L"Asymmetric rim", SettingKind::Toggle, 3, 1}
+        .Mirrors(L"liquid.asymmetricRim"),
+    SettingField{L"ui.glassRimBounce", L"Opposite rim (%)", SettingKind::Number, 3, 35, 0, 100}
+        .Mirrors(L"liquid.rimBounce"),
+    SettingField{L"ui.glassFresnelEnabled", L"Grazing Fresnel", SettingKind::Toggle, 3, 1}
+        .Mirrors(L"liquid.fresnelEnabled"),
+    SettingField{L"ui.glassFresnel", L"Fresnel strength (%)", SettingKind::Number, 3, 25, 0, 100}
+        .Mirrors(L"liquid.fresnel"),
 };
-// The rules a row's own needs cannot state.
-// Every Liquid row needs the Liquid theme and, the preset aside, the Custom preset.
-constexpr SettingNeed kLiquidPageNeeds[]{{L"theme", {L"liquid"}}, {L"liquid.preset", {L"custom"}}};
-// A row enabled by any one of several needs, on top of its own.
-struct SettingAnyNeed { PCWSTR key; SettingNeed any[3]; };
-constexpr SettingAnyNeed kAnyNeeds[]{
-    {L"liquid.bezelWidth",
-     {{L"liquid.model", {L"snell", L"layered", L"bevel"}}, {L"liquid.cornerBoost"}, {L"liquid.rippleStrength"}}},
-};
+constexpr SettingNeed kLiquidPageNeeds[]{{L"theme", {L"liquid"}}};
 SettingField const& SettingDefinition(PCWSTR key) {
     for (auto const& field : kSettingFields)
         if (std::wstring_view(field.key) == key) return field;
     throw std::logic_error("Unknown setting");
 }
-// A setting's row, resolved at compile time: the editor names its rows by key, and a key not in the table fails the build.
 consteval size_t FieldIndex(std::wstring_view key) {
     for (size_t i = 0; i < std::size(kSettingFields); ++i)
         if (key == kSettingFields[i].key) return i;
     throw std::logic_error("Unknown setting");
 }
-// The UI row that mirrors each Liquid row, std::size(kSettingFields) where none does. ReadUiLiquidSettings hands a UI
-// row's value to the Liquid decoder under the mirrored key, so the two rows must hold the same kind of value.
 consteval std::array<size_t, std::size(kSettingFields)> UiMirrors() {
     std::array<size_t, std::size(kSettingFields)> mirrors{};
     mirrors.fill(mirrors.size());
@@ -999,16 +871,13 @@ consteval std::array<size_t, std::size(kSettingFields)> UiMirrors() {
     return mirrors;
 }
 constexpr auto kUiMirror = UiMirrors();
-// A row's rule with every key resolved to its row and every value to the states that meet it, a bit each: a choice's
-// index, a toggle's 0 or 1, a slider at 0 or above it. A need with no states is unused.
 struct RowNeed { size_t row = 0; unsigned states = 0; };
-struct RowRule { RowNeed all[4]; RowNeed any[3]; };
+struct RowRule { RowNeed all[4]; };
 consteval RowNeed ResolveNeed(SettingNeed const& need, bool ui) {
     size_t row = FieldIndex(need.key);
     if (ui && (row = kUiMirror[row]) == std::size(kSettingFields)) throw std::logic_error("Need has no UI mirror");
     auto const& field = kSettingFields[row];
     bool choice = field.kind == SettingKind::Choice || field.kind == SettingKind::Segmented;
-    // Above 0 is the slider's every state but one only when it starts at 0.
     if (choice ? !need.values[0] : need.values[0] || field.kind == SettingKind::Color ||
             (field.kind == SettingKind::Number && field.minimum != 0))
         throw std::logic_error("Need does not fit its row's kind");
@@ -1033,14 +902,11 @@ consteval std::array<RowRule, std::size(kSettingFields)> RowRules() {
         auto add = [&](SettingNeed const& need, bool mirrored) {
             if (!need.key) return;
             auto resolved = ResolveNeed(need, mirrored);
-            if (resolved.row != i) rules[i].all[count++] = resolved; // The preset cannot need itself.
+            if (resolved.row != i) rules[i].all[count++] = resolved;
         };
         if (field.page == 1)
             for (auto const& need : kLiquidPageNeeds) add(need, false);
         for (auto const& need : source.needs) add(need, ui);
-        for (auto const& compound : kAnyNeeds)
-            if (std::wstring_view(compound.key) == source.key)
-                for (size_t n = 0; n < std::size(compound.any); ++n) rules[i].any[n] = ResolveNeed(compound.any[n], ui);
     }
     return rules;
 }
@@ -1062,7 +928,6 @@ int LocalInt(settingsjson::JsonObject const& settings, PCWSTR key) {
     }
     return SettingDefinition(key).defaultValue;
 }
-// LocalInt held to its row's minimum..maximum. LocalInt itself stays raw: SettingsDocument writes back what the file holds.
 int LocalClamped(settingsjson::JsonObject const& settings, PCWSTR key) {
     auto const& field = SettingDefinition(key);
     return std::clamp(LocalInt(settings, key), field.minimum, field.maximum);
@@ -1105,17 +970,16 @@ int LocalChoice(settingsjson::JsonObject const& settings, PCWSTR key) {
     return field.defaultValue;
 }
 
-enum class DockShape { Island, Edge, EdgeArc }; // kShapeChoices order.
-enum class DockAlignment { Group, Buttons };  // kAlignmentChoices order.
-enum class DockLayout { Unified, Separate };  // kLayoutChoices order.
-// The dock settings the taskbar and the editor preview both draw from.
+enum class DockShape { Island, Edge, EdgeArc };
+enum class DockAlignment { Group, Buttons };
+enum class DockLayout { Unified, Separate };
 struct DockStyle {
     DockShape shape{};
     DockAlignment alignment{};
     DockLayout layout{};
-    double trayReduction{}; // 0 with Smaller tray off.
-    double slant{}; // Degrees the walls lean from upright, 90 less the Curve angle; 0 at 90, where they stand upright.
-    double barGap{kBarGap}; // Separate: how far apart the two bars are where they come nearest.
+    double trayReduction{};
+    double slant{};
+    double barGap{kBarGap};
 };
 DockStyle ReadDockStyle(settingsjson::JsonObject const& values) {
     return {DockShape(LocalChoice(values, L"shape")),
@@ -1371,11 +1235,9 @@ constexpr size_t kIconDownloadLimit = 4 * 1024 * 1024;
 constexpr size_t kSimpleIconsLimit = 256 * 1024;
 struct CatalogIconEntry {
     std::wstring title, slug, search, source;
-    // Original, light artwork, dark artwork. These are normalized across sources.
     std::array<std::wstring, 3> urls;
     std::string brandColor;
     bool FollowsTextColor() const {
-        // Simple Icons renders the same SVG in white and black.
         return source == L"simpleicons" ||
             (urls[1].empty() ? urls[0] : urls[1]) !=
             (urls[2].empty() ? urls[0] : urls[2]);
@@ -1477,7 +1339,6 @@ std::vector<CatalogIconEntry> ParseDashboardCatalog(std::string_view text, std::
             } else {
                 auto templates = item.GetNamedObject(L"external").GetNamedObject(L"url_templates");
                 for (size_t i = 0; i < 3; ++i) {
-                    // LobeHub names its background theme; selfh.st names the artwork color.
                     PCWSTR key = i == 0 ? L"png" :
                         ((i == 1) == (entry.source == L"selfhst") ? L"png_light" : L"png_dark");
                     std::wstring url(templates.GetNamedString(key, L""));
@@ -1487,7 +1348,7 @@ std::vector<CatalogIconEntry> ParseDashboardCatalog(std::string_view text, std::
                 }
                 append(std::move(entry));
             }
-        } catch (winrt::hresult_error const&) { /* A malformed entry does not hide the rest of the catalog. */ }
+        } catch (winrt::hresult_error const&) {}
     }
     if (entries.empty()) throw std::runtime_error("Invalid Dashboard Icons catalog");
     std::stable_sort(entries.begin(), entries.end(), [](auto const& a, auto const& b) {
@@ -1518,7 +1379,6 @@ std::string SimpleSvgPath(std::string_view svg) {
 IconPixels RenderSimpleIcon(std::string_view path, std::string_view hex) {
     if (hex.size() != 6 || hex.find_first_not_of("0123456789ABCDEFabcdef") != hex.npos)
         throw std::runtime_error("Invalid icon color");
-    // Only validated path commands enter this SVG; downloaded markup is never executed.
     std::string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">"
         "<path fill=\"#" + std::string(hex) + "\" d=\"" + std::string(path) + "\"/></svg>";
     winrt::com_ptr<ID3D11Device> device;
@@ -1726,8 +1586,6 @@ DWORD WINAPI CatalogIconWorker(void* raw) {
     }
     if (SUCCEEDED(apartment)) RoUninitialize();
     job.done = true;
-    // Cancelled thumbnail jobs still notify the UI so they can be reaped without
-    // waiting inside a textbox/input event.
     PostMessageW(job.window, kCatalogIconsMessage, job.generation, 0);
     return 0;
 }
@@ -1756,7 +1614,6 @@ struct CatalogIconPicker {
     Controls::Button::Click_revoker useClick, cancelClick;
     FrameworkElement::Loaded_revoker loaded;
     std::shared_ptr<CatalogIconJob> job;
-    // Running and retired downloads; a retired one is cancelled and stays until its worker reports.
     std::vector<std::shared_ptr<CatalogIconJob>> thumbnailJobs;
     std::vector<CatalogIconTile> tiles;
     std::vector<CatalogIconEntry> entries;
@@ -1804,7 +1661,6 @@ void RetireCatalogThumbnails(CatalogIconPicker& picker) {
     });
 }
 
-// Native Direct2D saturation effect; no Win2D dependency.
 MIDL_INTERFACE("2FC57384-A068-44D7-A331-30982FCF7177")
 TrayEffectInterop : IUnknown {
     virtual HRESULT STDMETHODCALLTYPE GetEffectId(GUID*) = 0;
@@ -1880,8 +1736,6 @@ constexpr int kEditorSave = 7101, kEditorReload = 7102, kEditorOpenFile = 7103,
 constexpr PCWSTR kEditorClass = L"Windhawk.UltrawideSettings." WH_MOD_ID;
 constexpr PCWSTR kEditorFrameProperty = L"Windhawk.UltrawideSettings.Frame";
 constexpr int kEditorCaptionHeight = 48, kEditorCaptionButtonWidth = 46;
-// The editor body's two roles, indexed by dark: the solid fill the acrylic falls back to, and the text on it.
-// Every lens text-polarity decision blends against kBodyFill, so one value must serve every site.
 constexpr winrt::Windows::UI::Color kBodyFill[2]{{255, 243, 243, 243}, {255, 32, 32, 32}},
                                     kBodyText[2]{{255, 20, 20, 20}, {255, 245, 245, 245}};
 std::mutex g_editorMutex;
@@ -1889,7 +1743,6 @@ HANDLE g_editorThread{};
 std::atomic<HWND> g_editorWindow{};
 std::atomic<bool> g_editorCancel{};
 
-// Progress runs 0..1 from `from` to `target`; drawing eases it, so a reversed leg is still an ease-out.
 struct GlassMotion {
     float from{}, target{}, progress = 1;
     bool Step(float milliseconds, float duration) {
@@ -1897,13 +1750,17 @@ struct GlassMotion {
         progress = std::min(1.0f, progress + milliseconds / duration);
         return true;
     }
-    // A new target starts from the value drawn now, so a reversal mid-flight never jumps.
     void Retarget(float value) { if (value == target) return; from = Eased(); target = value; progress = 0; }
-    // Ease-out cubic, close to WinUI's fast-out control curve.
     float Eased() const { float rest = 1 - progress; return std::lerp(from, target, 1 - rest * rest * rest); }
+    float Velocity() const {
+        if (progress <= 0 || progress >= 1) return 0;
+        float rest = 1 - progress;
+        return (target - from) * 6.75f * progress * rest * rest;
+    }
 };
-constexpr float kPressInMs = 100, kPressOutMs = 200, kKnobSlideMs = 200, kNavSlideMs = 280;
-struct GlassPress {
+constexpr float kPressInMs = 100, kPressOutMs = 200, kFocusInMs = 120, kFocusOutMs = 200,
+                kKnobSlideMs = 200, kNavSlideMs = 280;
+struct GlassTargetMotion {
     FrameworkElement element{nullptr};
     GlassMotion motion;
 };
@@ -1913,17 +1770,18 @@ struct EditorControl {
     Controls::Grid row{nullptr};
     Controls::Border card{nullptr};
     Controls::TextBlock error{nullptr};
+    Controls::TextBlock sectionTitle{nullptr};
     Controls::Primitives::ToggleButton disclosure{nullptr};
-    // Template parts under the glass lens: a toggle's on/off pills and knob, a slider's thumb.
-    FrameworkElement lensPart{nullptr}, offPill{nullptr}, knobPart{nullptr};
-    Controls::Primitives::Popup dropDown{nullptr}; // A choice's dropdown.
-    GlassMotion knob; // A toggle: 0 off, 1 on. A segmented switch: 1 once its knob reaches the selection.
-    // A segmented knob's start and last drawn bounds, in its list's coordinates so a scroll cannot move them.
+    Controls::StackPanel disclosureBody{nullptr};
+    FrameworkElement lensPart{nullptr}, offPill{nullptr}, knobPart{nullptr},
+                     trackPart{nullptr}, fillPart{nullptr};
+    Controls::Primitives::Popup dropDown{nullptr};
+    GlassMotion knob;
     winrt::Windows::Foundation::Rect segmentFrom{}, segmentCard{};
     std::wstring help, lastValidColor;
-    Controls::TextBlock helpLine{nullptr}; // The row's visible help, also the reason a dimmed row is unavailable.
-    Media::Brush helpBrush{nullptr}; // The help line's secondary brush; a dimmed row lends it the label's brush instead.
-    Controls::Border swatch{nullptr}; // A colour row's last valid colour.
+    Controls::TextBlock helpLine{nullptr};
+    Media::Brush helpBrush{nullptr};
+    Controls::Border swatch{nullptr};
     Controls::Primitives::Selector::SelectionChanged_revoker selection;
     Controls::ToggleSwitch::Toggled_revoker toggled;
     Controls::TextBox::TextChanging_revoker textChanged;
@@ -1938,8 +1796,6 @@ struct EditorSection {
     Controls::Primitives::ToggleButton::Unchecked_revoker unchecked;
 };
 struct LiquidRenderer;
-struct GlassShadow;
-// Owned by the XAML host, so handlers are detached on its UI thread.
 struct GlassPointerBinding {
     UIElement source{nullptr};
     winrt::Windows::Foundation::IInspectable handler{nullptr}, exited{nullptr}, cancelled{nullptr};
@@ -1955,10 +1811,6 @@ struct GlassPointerBinding {
         }
     }
 };
-// Whether the pointer is over the taskbar, for the travelling highlight: its plate yields to the hovered plate's own
-// fill only once the pointer has left, a visual state that still says hovered counts for nothing while the pointer
-// is away, and under Glass and Frosted nothing else observes the pointer. The handlers sit on the frame's parent,
-// which holds the buttons and the tray. Keyed by the taskbar: a Root moves in its vector.
 struct DockPointerBinding {
     UIElement source{nullptr};
     winrt::Windows::Foundation::IInspectable moved{nullptr}, exited{nullptr};
@@ -1989,7 +1841,7 @@ struct AdaptiveTone {
     bool light{}, ready{};
 
     bool Feed(double luminance, ULONGLONG now, ULONGLONG windowMs) {
-        constexpr double pivot = 0.179;  // Equal black/white WCAG contrast.
+        constexpr double pivot = 0.179;
         constexpr double hysteresis = 0.02;
         double mean = Add(luminance, now, windowMs);
         bool next = !ready ? mean < pivot
@@ -2002,13 +1854,11 @@ struct AdaptiveTone {
 
     double Add(double luminance, ULONGLONG now, ULONGLONG windowMs) {
         if (!samples.empty() && now <= samples.back().at) return average;
-        // Start immediately, and forget history after a capture gap or resume.
         if (!windowMs || samples.empty() || now - samples.back().at >= windowMs) {
             samples.assign(1, {now, luminance});
             return average = luminance;
         }
         ULONGLONG start = now > windowMs ? now - windowMs : 0;
-        // Retain the sample spanning the left edge of the window.
         while (samples.size() > 1 && samples[1].at <= start)
             samples.erase(samples.begin());
         samples.push_back({now, luminance});
@@ -2019,16 +1869,10 @@ struct AdaptiveTone {
             total += previous.luminance *
                 (samples[i].at - std::max(start, previous.at));
         }
-        // Weight elapsed time, so timer jitter cannot bias the brightness.
         return average = total / (now - start);
     }
 };
-// The Composition geometry that draws a dock outline: what the clip, the border line, the highlights and the shadow
-// mask share. The live dock binds it to its hull, which the compositor animates; the preview sets it at a hull that
-// stands still. Its functions follow OutlinePath.
 struct DrawnOutline {
-    // Hull: the hull's own rounded rect. Bleed: a second rounded rect, the hull carried past the screen edge. Path: a
-    // trace of what a rounded rect can't draw.
     enum class Kind { Hull, Bleed, Path };
     Kind kind{};
     CompositionGeometry geometry{nullptr};
@@ -2036,8 +1880,8 @@ struct DrawnOutline {
 
 struct EditorPreview {
     int width = 640, height = 420;
-    double margin = 48; // The canvas past each side of the dock band: wider when a slanted outline leans further.
-    double gap = kGap; // From the last button to the tray content, as FitDock sets it: the canvas widens with it.
+    double margin = 48;
+    double gap = kGap;
     TaskbarPreviewMetrics metrics;
     Controls::Canvas canvas{nullptr};
     Controls::Image backdrop{nullptr};
@@ -2055,9 +1899,7 @@ struct EditorPreview {
     std::vector<uint32_t> pixels;
     std::shared_ptr<LiquidRenderer> renderer;
     std::unique_ptr<GlassPointerBinding> glassPointer;
-    std::shared_ptr<GlassShadow> shadow;
-    DrawnOutline shadowOutline; // The shadow's mask, in the canvas' DIP.
-    DrawnOutline outline;       // In the material's DIP: clips it and carries its border line, unless it is the hull.
+    DrawnOutline outline;
     bool unavailable{};
     std::array<AdaptiveTone,3> foregroundTones;
     std::future<std::array<double,3>> foregroundSample;
@@ -2073,11 +1915,9 @@ struct SettingsEditor {
     std::array<std::optional<int64_t>, 3> captionPressedTokens;
     DWORD captionClickTime{};
     POINT captionClickPoint{};
-    // Press point as a fraction of the window size, while a caption drag runs.
     std::optional<std::pair<double, double>> dragGrip;
-    // Sizing hit and the press point's inset from each window edge, while a frame resize runs.
     std::optional<std::pair<int, RECT>> sizeGrip;
-    std::optional<std::pair<WPARAM, LPARAM>> laidOutSize; // The last WM_SIZE laid out.
+    std::optional<std::pair<WPARAM, LPARAM>> laidOutSize;
     bool framePointerOver{};
     UINT dpi{96};
     bool syncing{}, valid{}, dirty{}, navigatingFocus{}, compactLayout{}, rtl{};
@@ -2087,17 +1927,28 @@ struct SettingsEditor {
     Controls::UserControl content{nullptr};
     Controls::ListBox navigation{nullptr};
     Controls::ScrollViewer scroll{nullptr};
-    Controls::Grid contentLayer{nullptr}; // Spans the scrolled content and hosts its plates' visual.
+    Controls::Grid contentLayer{nullptr};
+    Controls::Border searchHost{nullptr};
+    Controls::TextBox search{nullptr};
+    Controls::Button searchClear{nullptr};
+    Controls::TextBlock searchEmpty{nullptr};
+    Controls::StackPanel trayAppsSection{nullptr};
+    Controls::TextBox::TextChanged_revoker searchChanged;
+    Controls::Button::Click_revoker searchClearClick;
+    UIElement::KeyDown_revoker searchKeyDown;
+    UIElement::GotFocus_revoker focusIn;
+    UIElement::LostFocus_revoker focusOut;
     std::array<Controls::StackPanel, 4> pages{nullptr, nullptr, nullptr, nullptr};
     Controls::TextBlock status{nullptr};
     Controls::Button save{nullptr}, reload{nullptr}, openFile{nullptr};
-    Controls::Grid confirmPanel{nullptr}; // "Discard unsaved changes?", appended to root like the picker.
-    UINT confirmMessage{}; WPARAM confirmParam{}; // The guarded message Discard changes replays.
+    Controls::Grid confirmPanel{nullptr};
+    UINT confirmMessage{}; WPARAM confirmParam{};
     Controls::Button::Click_revoker confirmDiscard, confirmKeep;
     FrameworkElement::Loaded_revoker confirmLoaded;
     Controls::Button enableLiquid{nullptr};
+    Controls::StackPanel liquidFields{nullptr};
     Controls::TextBlock liquidHint{nullptr};
-    Controls::TextBlock uiHint{nullptr}; // The Settings UI page's count of rows its model hides.
+    Controls::TextBlock uiHint{nullptr};
     Controls::Button::Click_revoker enableLiquidClick;
     std::vector<EditorSection> sections;
     Controls::ListBox::SelectionChanged_revoker navigationChanged;
@@ -2113,7 +1964,7 @@ struct SettingsEditor {
     SpriteVisual bodyBackdrop{nullptr}, bodySample{nullptr};
     CompositionVisualSurface bodySurface{nullptr};
     FrameworkElement header{nullptr};
-    RECT headerBounds{}; // Client pixels, refreshed with the window layout.
+    RECT headerBounds{};
     Controls::Border sidebar{nullptr}, inspector{nullptr}, footer{nullptr};
     std::array<Controls::Button, 3> captionButtons{nullptr, nullptr, nullptr};
     std::array<Controls::Button::Click_revoker, 3> captionClicks;
@@ -2123,6 +1974,7 @@ struct SettingsEditor {
     std::shared_ptr<LiquidRenderer> desktopRenderer;
     std::array<HWINEVENTHOOK, 2> backdropHooks{};
     std::vector<std::pair<HWND, RECT>> backdropCandidates;
+    RECT editorDesktopRect{};
     bool backdropRefreshPending{};
     std::unique_ptr<GlassPointerBinding> glassPointer;
     CompositionRoundedRectangleGeometry backgroundGeometry{nullptr};
@@ -2130,15 +1982,15 @@ struct SettingsEditor {
     float windowShapeRadius = -1;
     int surfaceAppearance = -1;
     bool updatingSurface{}, glassFailed{};
-    std::vector<GlassPress> presses;
-    FrameworkElement hovered{nullptr}; // The glass control under the pointer.
+    std::vector<GlassTargetMotion> presses, focuses;
+    FrameworkElement hovered{nullptr};
     std::vector<std::pair<RoutedEvent, winrt::Windows::Foundation::IInspectable>> pressEvents;
     GlassMotion navSlide{1, 1};
-    winrt::Windows::Foundation::Rect navFrom{}, navCard{}; // navCard: the page card drawn last.
+    winrt::Windows::Foundation::Rect navFrom{}, navCard{};
     winrt::event_token motionToken{};
     bool motionSubscribed{};
-    int surfaceDueFrames{};  // Frames left to watch the content layer after a scroll, for the pass that follows it.
-    winrt::Windows::Foundation::Point layerOrigin{};  // The content layer's position the last pass drew from.
+    int surfaceDueFrames{};
+    winrt::Windows::Foundation::Point layerOrigin{};
     std::chrono::steady_clock::time_point motionAt{};
     winrt::Windows::UI::ViewManagement::UISettings systemColors;
     winrt::Windows::UI::ViewManagement::UISettings::ColorValuesChanged_revoker colorsChanged;
@@ -2180,7 +2032,6 @@ void StopEditorMotion(SettingsEditor& editor) noexcept {
     try { Media::CompositionTarget::Rendering(editor.motionToken); } catch (...) {}
 }
 
-// Steps the glass control motion once per XAML frame and stops when it settles.
 void StartEditorMotion(SettingsEditor& editor) noexcept {
     if (editor.motionSubscribed) return;
     try {
@@ -2197,15 +2048,25 @@ void StartEditorMotion(SettingsEditor& editor) noexcept {
                 for (auto& control : editor.controls) moving |= control.knob.Step(dt, kKnobSlideMs);
                 for (auto& press : editor.presses)
                     moving |= press.motion.Step(dt, press.motion.target > press.motion.from ? kPressInMs : kPressOutMs);
-                std::erase_if(editor.presses, [](auto const& press) {
-                    if (press.motion.target || press.motion.progress < 1) return false;
-                    // The surface scales the pressed controls it draws; one it skipped must not stay grown.
-                    press.element.ClearValue(UIElement::RenderTransformProperty());
-                    press.element.ClearValue(UIElement::RenderTransformOriginProperty());
-                    return true;
-                });
-                // A scroll's new offsets land a frame or two after ViewChanged: the pass runs once they have. Only the
-                // glass pass places the layer (and records layerOrigin); on the solid path there is nothing to move.
+                for (auto& focus : editor.focuses)
+                    moving |= focus.motion.Step(dt, focus.motion.target > focus.motion.from ? kFocusInMs : kFocusOutMs);
+                auto hasActive = [](std::vector<GlassTargetMotion> const& list, FrameworkElement const& element) {
+                    return std::any_of(list.begin(), list.end(), [&](auto const& entry) {
+                        return entry.element == element && (entry.motion.target > 0 || entry.motion.progress < 1);
+                    });
+                };
+                auto prune = [&](std::vector<GlassTargetMotion>& list, std::vector<GlassTargetMotion> const& other) {
+                    std::erase_if(list, [&](auto const& entry) {
+                        if (entry.motion.target || entry.motion.progress < 1) return false;
+                        if (!hasActive(other, entry.element)) {
+                            entry.element.ClearValue(UIElement::RenderTransformProperty());
+                            entry.element.ClearValue(UIElement::RenderTransformOriginProperty());
+                        }
+                        return true;
+                    });
+                };
+                prune(editor.presses, editor.focuses);
+                prune(editor.focuses, editor.presses);
                 bool scrolled = false;
                 if (editor.surfaceDueFrames > 0 && !editor.backgroundRenderer) editor.surfaceDueFrames = 0;
                 if (editor.surfaceDueFrames > 0) {
@@ -2225,15 +2086,41 @@ void StartEditorMotion(SettingsEditor& editor) noexcept {
     }
 }
 
-void SetEditorPress(SettingsEditor& editor, FrameworkElement const& element, bool pressed) {
-    auto press = std::find_if(editor.presses.begin(), editor.presses.end(),
-                              [&](auto const& entry) { return entry.element == element; });
-    if (press == editor.presses.end()) {
-        if (!pressed) return;
-        press = editor.presses.insert(press, GlassPress{element, {}});
+void SetEditorMotionTarget(SettingsEditor& editor, std::vector<GlassTargetMotion>& list,
+                           FrameworkElement const& element, bool active) {
+    auto entry = std::find_if(list.begin(), list.end(),
+                              [&](auto const& item) { return item.element == element; });
+    if (entry == list.end()) {
+        if (!active) return;
+        entry = list.insert(entry, GlassTargetMotion{element, {}});
     }
-    press->motion.Retarget(pressed);
+    entry->motion.Retarget(active);
     StartEditorMotion(editor);
+}
+
+void SetEditorPress(SettingsEditor& editor, FrameworkElement const& element, bool pressed) {
+    SetEditorMotionTarget(editor, editor.presses, element, pressed);
+}
+
+void SetEditorFocus(SettingsEditor& editor, FrameworkElement const& element, bool focused) {
+    SetEditorMotionTarget(editor, editor.focuses, element, focused);
+}
+
+struct EditorSyncGuard {
+    bool& syncing;
+    bool previous;
+    explicit EditorSyncGuard(SettingsEditor& editor)
+        : syncing(editor.syncing), previous(std::exchange(editor.syncing, true)) {}
+    ~EditorSyncGuard() { syncing = previous; }
+};
+
+template<class Action>
+void GuardEditorEvent(PCWSTR tag, Action&& action) noexcept {
+    try {
+        action();
+    } catch (...) {
+        Wh_Log(L"[UWSET] %ls failed hr=%08X", tag, winrt::to_hresult().value);
+    }
 }
 
 void RequestPreviewMetrics(SettingsEditor& editor) {
@@ -2296,7 +2183,7 @@ bool UpdateEditorValidation(SettingsEditor& editor) {
         auto message=EditorFieldError(control,kSettingFields[i]);
         if(message.empty() && kSettingFields[i].kind==SettingKind::Color) {
             control.lastValidColor=control.input.as<Controls::TextBox>().Text();
-            if(control.swatch) { // The swatch shows the last valid colour, so a half-typed value never blanks it.
+            if(control.swatch) {
                 unsigned rgb=wcstoul(control.lastValidColor.c_str()+1,nullptr,16);
                 control.swatch.Background(Media::SolidColorBrush({255,BYTE(rgb>>16),BYTE(rgb>>8),BYTE(rgb)}));
             }
@@ -2314,19 +2201,112 @@ bool UpdateEditorValidation(SettingsEditor& editor) {
     return valid;
 }
 
-void UpdateEditorSection(EditorSection& section,bool available=true) {
-    bool open=section.header.IsChecked().Value();
-    section.header.Visibility(available?Visibility::Visible:Visibility::Collapsed);
-    section.body.Visibility(available && open?Visibility::Visible:Visibility::Collapsed);
-    auto label=(open?L"\x25BE ":L"\x25B8 ")+section.title;
-    if(winrt::unbox_value_or<winrt::hstring>(section.header.Content(),{})!=label)
+void UpdateEditorSection(EditorSection& section) {
+    auto checked = section.header.IsChecked();
+    bool open = checked && checked.Value();
+    section.header.Visibility(Visibility::Visible);
+    section.body.Visibility(open ? Visibility::Visible : Visibility::Collapsed);
+    auto label = (open ? L"\x25BE " : L"\x25B8 ") + section.title;
+    if (winrt::unbox_value_or<winrt::hstring>(section.header.Content(), {}) != label)
         section.header.Content(winrt::box_value(label));
+}
+
+void ApplyEditorSearch(SettingsEditor& editor) {
+    if (!editor.search) return;
+    auto lower = [](std::wstring text) {
+        if (!text.empty()) CharLowerBuffW(text.data(), static_cast<DWORD>(text.size()));
+        return text;
+    };
+    std::wstring raw(editor.search.Text());
+    size_t start = raw.find_first_not_of(L" \t\r\n");
+    size_t finish = raw.find_last_not_of(L" \t\r\n");
+    std::wstring trimmed = start == std::wstring::npos ? std::wstring{} : raw.substr(start, finish - start + 1);
+    if (editor.searchClear)
+        editor.searchClear.Visibility(trimmed.empty() ? Visibility::Collapsed : Visibility::Visible);
+    if (trimmed.empty()) {
+        int page = editor.navigation ? editor.navigation.SelectedIndex() : 0;
+        for (int p = 0; p < static_cast<int>(editor.pages.size()); ++p)
+            if (editor.pages[p]) editor.pages[p].Visibility(p == page ? Visibility::Visible : Visibility::Collapsed);
+        for (auto const& control : editor.controls)
+            if (control.sectionTitle) control.sectionTitle.Visibility(Visibility::Visible);
+        if (editor.trayAppsSection) editor.trayAppsSection.Visibility(Visibility::Visible);
+        if (editor.searchEmpty) editor.searchEmpty.Visibility(Visibility::Collapsed);
+        return;
+    }
+    std::vector<std::wstring> tokens;
+    std::wstring folded = lower(trimmed);
+    for (size_t pos = 0; pos < folded.size();) {
+        while (pos < folded.size() && folded[pos] <= L' ') ++pos;
+        size_t end = pos;
+        while (end < folded.size() && folded[end] > L' ') ++end;
+        if (end > pos) tokens.push_back(folded.substr(pos, end - pos));
+        pos = end;
+    }
+    auto matchesAll = [&](std::wstring const& haystack) {
+        for (auto const& token : tokens)
+            if (haystack.find(token) == std::wstring::npos) return false;
+        return true;
+    };
+    constexpr PCWSTR kPageNames[]{L"Taskbar appearance", L"Liquid glass", L"Tray icons", L"Settings UI"};
+    for (auto const& control : editor.controls)
+        if (control.sectionTitle) control.sectionTitle.Visibility(Visibility::Collapsed);
+    for (auto const& section : editor.sections) {
+        section.header.Visibility(Visibility::Collapsed);
+        section.body.Visibility(Visibility::Collapsed);
+    }
+    std::array<PCWSTR, 4> currentSection{};
+    std::array<bool, 4> pageMatch{};
+    bool liquidMatch{};
+    for (size_t i = 0; i < std::size(kSettingFields); ++i) {
+        auto const& field = kSettingFields[i];
+        auto& control = editor.controls[i];
+        if (field.section) currentSection[field.page] = field.section;
+        std::wstring hay = kPageNames[field.page];
+        if (currentSection[field.page]) { hay += L' '; hay += currentSection[field.page]; }
+        hay += L' '; hay += field.label;
+        hay += L' '; hay += field.key;
+        if (!control.help.empty()) { hay += L' '; hay += control.help; }
+        for (auto const& choice : field.choices) { hay += L' '; hay += choice.label; }
+        bool visibleBefore = control.card.Visibility() == Visibility::Visible || field.page == 1 || field.page == 3;
+        bool hit = visibleBefore && matchesAll(lower(std::move(hay)));
+        control.card.Visibility(hit ? Visibility::Visible : Visibility::Collapsed);
+        if (!hit) continue;
+        pageMatch[field.page] = true;
+        if (field.page == 1) liquidMatch = true;
+        if (control.sectionTitle) control.sectionTitle.Visibility(Visibility::Visible);
+        if (control.disclosure) {
+            for (auto const& section : editor.sections) {
+                if (section.header != control.disclosure) continue;
+                section.header.Visibility(Visibility::Visible);
+                section.body.Visibility(Visibility::Visible);
+                auto label = L"\x25BE " + section.title;
+                if (winrt::unbox_value_or<winrt::hstring>(section.header.Content(), {}) != label)
+                    section.header.Content(winrt::box_value(label));
+                break;
+            }
+        }
+    }
+    bool trayAppsMatch = matchesAll(lower(L"Tray icons App tray icons custom artwork"));
+    if (!trayAppsMatch)
+        for (auto const& item : editor.catalog)
+            if (matchesAll(lower(L"Tray icons " + item.label))) { trayAppsMatch = true; break; }
+    if (editor.trayAppsSection)
+        editor.trayAppsSection.Visibility(trayAppsMatch ? Visibility::Visible : Visibility::Collapsed);
+    if (trayAppsMatch) pageMatch[2] = true;
+    if (liquidMatch && editor.liquidFields) editor.liquidFields.Visibility(Visibility::Visible);
+    bool anyMatch = false;
+    for (int p = 0; p < static_cast<int>(editor.pages.size()); ++p) {
+        if (editor.pages[p]) editor.pages[p].Visibility(pageMatch[p] ? Visibility::Visible : Visibility::Collapsed);
+        anyMatch |= pageMatch[p];
+    }
+    if (editor.searchEmpty) {
+        if (!anyMatch) editor.searchEmpty.Text(L"No settings match \u201c" + trimmed + L"\u201d.");
+        editor.searchEmpty.Visibility(anyMatch ? Visibility::Collapsed : Visibility::Visible);
+    }
 }
 
 void UpdateEditorEnabled(SettingsEditor& editor) {
     bool liquid = editor.controls[FieldIndex(L"theme")].input.as<Controls::ComboBox>().SelectedIndex() == int(DockTheme::Liquid);
-    bool custom = editor.controls[FieldIndex(L"liquid.preset")].input.as<Controls::ComboBox>().SelectedIndex() == 0;
-    // Each control's state as a bit: a choice's index, a toggle's 0 or 1, a slider at 0 or above it.
     std::array<unsigned, std::size(kSettingFields)> states{};
     for (size_t i = 0; i < states.size(); ++i) {
         auto const& control = editor.controls[i];
@@ -2336,7 +2316,6 @@ void UpdateEditorEnabled(SettingsEditor& editor) {
             kind == SettingKind::Color ? 0 : control.input.as<Controls::Primitives::Selector>().SelectedIndex();
         if (state >= 0) states[i] = 1u << state;
     }
-    // Why a dimmed row is unavailable: the first failing need, named by its row.
     auto reason = [&](auto const& rule) -> std::wstring {
         for (auto const& need : rule.all) {
             if (!need.states || (states[need.row] & need.states)) continue;
@@ -2351,52 +2330,46 @@ void UpdateEditorEnabled(SettingsEditor& editor) {
         }
         return {};
     };
-    size_t hidden[4]{}; // Rows a page's model collapsed, for its hint line.
+    size_t uiHidden{};
     for (size_t i = 0; i < editor.controls.size(); ++i) {
         auto const& rule = kRowRules[i];
-        bool enabled = true, any = !rule.any[0].states;
+        bool enabled = true;
         for (auto const& need : rule.all) enabled &= !need.states || (states[need.row] & need.states) != 0;
-        for (auto const& need : rule.any) any |= (states[need.row] & need.states) != 0;
-        enabled &= any;
-        // A Liquid or UI row that does not apply leaves its page; elsewhere it stays, dimmed.
         bool collapses = kSettingFields[i].page == 1 || kSettingFields[i].page == 3;
         editor.controls[i].card.Visibility(!collapses || enabled ? Visibility::Visible : Visibility::Collapsed);
         editor.controls[i].input.IsEnabled(editor.valid && enabled);
         if (editor.controls[i].slider) editor.controls[i].slider.IsEnabled(editor.valid && enabled);
         editor.controls[i].row.Opacity(editor.valid && enabled ? 1 : 0.5);
-        if (collapses && !enabled) ++hidden[kSettingFields[i].page & 3];
+        if (kSettingFields[i].page == 3 && !enabled) ++uiHidden;
         if (auto& line = editor.controls[i].helpLine) {
             auto text = editor.controls[i].help;
             if (!collapses && !enabled) if (auto why = reason(rule); !why.empty()) text += (text.empty() ? L"" : L" ") + why;
             if (line.Text() != text) line.Text(text);
             line.Visibility(text.empty() ? Visibility::Collapsed : Visibility::Visible);
-            // The reason is what a dimmed row is for: at the row's half opacity it takes the label's brush, not the
-            // secondary one, so it reads as well as the label. Screen readers get the same text (a Number or Color
-            // row's validation rewrites it with the error sentence afterwards).
-            auto label = editor.controls[i].card.FindName(L"Label").as<Controls::TextBlock>();
-            line.Foreground(enabled ? editor.controls[i].helpBrush : label.Foreground());
+            if (auto label = editor.controls[i].card.FindName(L"Label").try_as<Controls::TextBlock>())
+                line.Foreground(enabled ? editor.controls[i].helpBrush : label.Foreground());
             Automation::AutomationProperties::SetHelpText(editor.controls[i].input, text);
         }
     }
-    for(auto& section:editor.sections) UpdateEditorSection(section,section.page!=1 || (liquid && custom));
-    editor.enableLiquid.Visibility(liquid && custom?Visibility::Collapsed:Visibility::Visible);
-    editor.enableLiquid.Content(winrt::box_value(liquid?L"Use custom controls":L"Preview Liquid glass"));
+    for (auto& section : editor.sections) UpdateEditorSection(section);
+    if (editor.liquidFields) editor.liquidFields.Visibility(liquid ? Visibility::Visible : Visibility::Collapsed);
+    editor.enableLiquid.Visibility(liquid ? Visibility::Collapsed : Visibility::Visible);
+    editor.enableLiquid.Content(winrt::box_value(L"Preview Liquid glass"));
     editor.enableLiquid.IsEnabled(editor.valid);
     auto hiddenSentence = [](size_t n) -> std::wstring {
         if (!n) return {};
         return n == 1 ? std::wstring(L"1 setting that does not apply to these choices is hidden.")
                       : std::to_wstring(n) + L" settings that do not apply to these choices are hidden.";
     };
-    std::wstring hint = L"Open a group to fine-tune the effect. Changes stay in the preview until you save.";
-    if (auto more = hiddenSentence(hidden[1]); !more.empty()) hint += L" " + more;
-    editor.liquidHint.Text(!liquid ? winrt::hstring(L"Preview the Liquid glass theme before applying it.") :
-        !custom ? winrt::hstring(L"This preset sets the effect. Choose Custom to adjust individual settings.") : winrt::hstring(hint));
+    editor.liquidHint.Text(!liquid ? winrt::hstring(L"Preview the Liquid glass theme before applying it.")
+                                   : winrt::hstring(L"Changes stay in the preview until you save."));
     if (editor.uiHint) {
-        auto more = hiddenSentence(hidden[3]);
+        auto more = hiddenSentence(uiHidden);
         if (editor.uiHint.Text() != more) editor.uiHint.Text(more);
         editor.uiHint.Visibility(more.empty() ? Visibility::Collapsed : Visibility::Visible);
     }
     editor.save.IsEnabled(editor.valid);
+    ApplyEditorSearch(editor);
 }
 
 void EditorChanged(SettingsEditor& editor) {
@@ -2419,9 +2392,16 @@ void RequestTrayCatalog(SettingsEditor& editor) {
         editor.trayStatus.Text(L"Open settings from the taskbar to read its tray icons.");
 }
 
-void RebuildTrayRows(SettingsEditor& editor, std::wstring const& focusKey = {}) {
+// focusKey is taken by value: row.resetClick passes its captured key while trayRows.clear() destroys that lambda.
+void RebuildTrayRows(SettingsEditor& editor, std::wstring focusKey = {}) {
     if (!editor.trayList) return;
-    editor.trayRows.clear(); // Revoke handlers before removing their buttons.
+    for (auto const& row : editor.trayRows) {
+        auto matches = [&](auto const& entry) { return entry.element == row.choose || entry.element == row.reset; };
+        std::erase_if(editor.presses, matches);
+        std::erase_if(editor.focuses, matches);
+        if (editor.hovered == row.choose || editor.hovered == row.reset) editor.hovered = nullptr;
+    }
+    editor.trayRows.clear();
     editor.trayList.Children().Clear();
     bool enabled = editor.trayEnabled.IsOn();
     bool grayscale = enabled && editor.controls[FieldIndex(L"tray.grayscale")].input.as<Controls::ToggleSwitch>().IsOn();
@@ -2488,19 +2468,25 @@ void RebuildTrayRows(SettingsEditor& editor, std::wstring const& focusKey = {}) 
         menu.Items().Append(row.local); menu.Items().Append(row.simple);
         row.choose.Flyout(menu);
         row.localClick = row.local.Click(winrt::auto_revoke,
-            [&editor, key = item.key](auto const&, auto const&) { ChooseTrayImage(editor, key); });
+            [&editor, key = item.key](auto const&, auto const&) {
+                GuardEditorEvent(L"tray choose", [&] { ChooseTrayImage(editor, key); });
+            });
         row.simpleClick = row.simple.Click(winrt::auto_revoke,
-            [&editor, key = item.key](auto const&, auto const&) { OpenCatalogPicker(editor, key); });
+            [&editor, key = item.key](auto const&, auto const&) {
+                GuardEditorEvent(L"tray catalog", [&] { OpenCatalogPicker(editor, key); });
+            });
         row.resetClick = row.reset.Click(winrt::auto_revoke,
             [&editor, key = item.key](auto const&, auto const&) {
-                editor.trayOverrides.erase(key);
-                EditorChanged(editor);
-                RebuildTrayRows(editor, key);
+                GuardEditorEvent(L"tray reset", [&] {
+                    std::wstring owned = key;
+                    editor.trayOverrides.erase(owned);
+                    EditorChanged(editor);
+                    RebuildTrayRows(editor, owned);
+                });
             });
         editor.trayRows.push_back(std::move(row));
         editor.trayList.Children().Append(card);
     }
-    // The rebuild destroyed the pressed button; put focus back on that row (WCAG 2.4.3).
     if (!focusKey.empty())
         for (size_t i = 0; i < editor.catalog.size() && i < editor.trayRows.size(); ++i)
             if (editor.catalog[i].key == focusKey) {
@@ -2535,7 +2521,7 @@ void ChooseTrayImage(SettingsEditor& editor, std::wstring const& key) {
         winrt::check_hresult(file->GetDisplayName(SIGDN_FILESYSPATH, &raw));
         std::wstring path(raw);
         CoTaskMemFree(raw);
-        LoadTrayImage(path); // Validate before changing the draft or saved file.
+        LoadTrayImage(path);
         editor.trayOverrides[key] = {path, path};
         EditorChanged(editor);
         RebuildTrayRows(editor, key);
@@ -2667,10 +2653,9 @@ void ReloadCatalogThumbnails(SettingsEditor& editor) {
     auto background = Media::SolidColorBrush(light
         ? winrt::Windows::UI::Color{255,32,38,50} : winrt::Windows::UI::Color{255,243,245,248});
     picker.previewBackground.Background(background);
-    // One Accent read for the badge's fill and text, so the pair can never come from two accents.
     auto accent = editor.systemColors.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);
     auto badgeFill = Media::SolidColorBrush(accent);
-    auto badgeText = Media::SolidColorBrush(ForegroundColor( // Same polarity rule as the lens text and glass buttons.
+    auto badgeText = Media::SolidColorBrush(ForegroundColor(
         PixelLuminance(uint32_t(accent.R) << 16 | uint32_t(accent.G) << 8 | accent.B) < 0.179));
     for (auto& tile : picker.tiles) {
         tile.badge.Background(badgeFill);
@@ -2848,48 +2833,57 @@ void OpenCatalogPicker(SettingsEditor& editor, std::wstring const& key) {
         picker.cancel = find(L"Cancel").as<Controls::Button>();
         picker.searchChanged = picker.search.TextChanged(winrt::auto_revoke,
             [&editor](auto const&, auto const&) {
-                auto& picker = editor.iconPicker;
-                if (!picker.open) return;
-                picker.searchPending = true;
-                picker.selectedFiles = {};
-                picker.use.IsEnabled(false);
-                // Never change the grid or wait for I/O while TextBox is
-                // processing a keystroke or an IME composition update.
-                SetTimer(editor.window, kCatalogSearchTimerId, 150, nullptr);
+                GuardEditorEvent(L"catalog search", [&] {
+                    auto& picker = editor.iconPicker;
+                    if (!picker.open) return;
+                    picker.searchPending = true;
+                    picker.selectedFiles = {};
+                    picker.use.IsEnabled(false);
+                    // Never change the grid or wait for I/O while TextBox is
+                    // processing a keystroke or an IME composition update.
+                    SetTimer(editor.window, kCatalogSearchTimerId, 150, nullptr);
+                });
             });
         picker.selectionChanged = picker.results.SelectionChanged(winrt::auto_revoke,
             [&editor](auto const&, auto const&) {
-                auto& picker = editor.iconPicker;
-                if (picker.filtering) return;
-                UpdateCatalogSelection(editor);
-                LoadCatalogThumbnails(editor);
+                GuardEditorEvent(L"catalog selection", [&] {
+                    auto& picker = editor.iconPicker;
+                    if (picker.filtering) return;
+                    UpdateCatalogSelection(editor);
+                    LoadCatalogThumbnails(editor);
+                });
             });
         picker.retryClick = picker.retry.Click(winrt::auto_revoke,
             [&editor](auto const&, auto const&) {
-                if (editor.iconPicker.entries.empty()) StartCatalogJob(editor);
-                else ReloadCatalogThumbnails(editor);
+                GuardEditorEvent(L"catalog retry", [&] {
+                    if (editor.iconPicker.entries.empty()) StartCatalogJob(editor);
+                    else ReloadCatalogThumbnails(editor);
+                });
             });
         picker.useClick = picker.use.Click(winrt::auto_revoke,
             [&editor](auto const&, auto const&) {
-                auto& picker = editor.iconPicker;
-                if (picker.selectedFiles.empty()) return;
-                editor.trayOverrides[picker.trayKey] = picker.selectedFiles;
-                EditorChanged(editor);
-                RebuildTrayRows(editor);
-                CloseCatalogPicker(editor);
+                GuardEditorEvent(L"catalog use", [&] {
+                    auto& picker = editor.iconPicker;
+                    if (picker.selectedFiles.empty()) return;
+                    editor.trayOverrides[picker.trayKey] = picker.selectedFiles;
+                    EditorChanged(editor);
+                    RebuildTrayRows(editor);
+                    CloseCatalogPicker(editor);
+                });
             });
         picker.cancelClick = picker.cancel.Click(winrt::auto_revoke,
-            [&editor](auto const&, auto const&) { CloseCatalogPicker(editor); });
+            [&editor](auto const&, auto const&) {
+                GuardEditorEvent(L"catalog cancel", [&] { CloseCatalogPicker(editor); });
+            });
         picker.loaded = picker.panel.Loaded(winrt::auto_revoke,
             [&editor](auto const&, auto const&) {
-                editor.iconPicker.search.Focus(FocusState::Keyboard);
+                GuardEditorEvent(L"catalog loaded", [&] { editor.iconPicker.search.Focus(FocusState::Keyboard); });
             });
         picker.open = true;
         // A ContentDialog's popup can receive keys without inserting text in
         // a desktop XAML island. Keep the picker in the main input site.
         editor.root.Children().Append(picker.panel);
         editor.content.IsEnabled(false);
-        // A modal appears in place: 150 ms of opacity, and a 0.97 scale when animation effects are on. Close stays instant.
         auto panelVisual = Hosting::ElementCompositionPreview::GetElementVisual(picker.panel);
         auto compositor = panelVisual.Compositor();
         auto easeOut = compositor.CreateCubicBezierEasingFunction({0.33f, 1.f}, {0.68f, 1.f});
@@ -2956,44 +2950,45 @@ void CatalogIconResult(SettingsEditor& editor, UINT_PTR generation) {
 }
 
 void ReloadEditor(SettingsEditor& editor) {
-    editor.syncing = true;
-    try {
-        auto text = ReadLocalFile(g_settingsPath);
-        settingsjson::JsonObject local{nullptr};
-        if (text) {
-            std::string_view input(*text);
-            if (input.starts_with("\xEF\xBB\xBF")) input.remove_prefix(3);
-            local = ParseSettingsToml(input);
-        }
-        auto values = ParseSettingsToml(SettingsDocument(local));
-        editor.trayOverrides = ReadTrayOverrides(local);
-        UpdateSliderMaxima(editor, values, values);
-        for (size_t i = 0; i < std::size(kSettingFields); ++i) {
-            auto const& field = kSettingFields[i];
-            auto const& control = editor.controls[i];
-            if (field.kind == SettingKind::Toggle) {
-                control.input.as<Controls::ToggleSwitch>().IsOn(values.GetNamedBoolean(field.key));
-            } else if (field.kind == SettingKind::Choice || field.kind == SettingKind::Segmented) {
-                control.input.as<Controls::Primitives::Selector>().SelectedIndex(LocalChoice(values, field.key));
-            } else if (field.kind == SettingKind::Color) {
-                control.input.as<Controls::TextBox>().Text(LocalString(values, field.key));
-            } else {
-                int value = LocalClamped(values, field.key);
-                control.input.as<Controls::TextBox>().Text(EditorNumberText(value, field));
-                control.slider.Value(value / field.displayDivisor);
+    {
+        EditorSyncGuard guard(editor);
+        try {
+            auto text = ReadLocalFile(g_settingsPath);
+            settingsjson::JsonObject local{nullptr};
+            if (text) {
+                std::string_view input(*text);
+                if (input.starts_with("\xEF\xBB\xBF")) input.remove_prefix(3);
+                local = ParseSettingsToml(input);
             }
+            auto values = ParseSettingsToml(SettingsDocument(local));
+            editor.trayOverrides = ReadTrayOverrides(local);
+            UpdateSliderMaxima(editor, values, values);
+            for (size_t i = 0; i < std::size(kSettingFields); ++i) {
+                auto const& field = kSettingFields[i];
+                auto const& control = editor.controls[i];
+                if (field.kind == SettingKind::Toggle) {
+                    control.input.as<Controls::ToggleSwitch>().IsOn(values.GetNamedBoolean(field.key));
+                } else if (field.kind == SettingKind::Choice || field.kind == SettingKind::Segmented) {
+                    control.input.as<Controls::Primitives::Selector>().SelectedIndex(LocalChoice(values, field.key));
+                } else if (field.kind == SettingKind::Color) {
+                    control.input.as<Controls::TextBox>().Text(LocalString(values, field.key));
+                } else {
+                    int value = LocalClamped(values, field.key);
+                    control.input.as<Controls::TextBox>().Text(EditorNumberText(value, field));
+                    control.slider.Value(value / field.displayDivisor);
+                }
+            }
+            editor.originalText = std::move(text);
+            editor.originalDocument = SettingsDocument(values);
+            editor.savedValues = values;
+            editor.valid = true;
+            editor.dirty = false;
+            EditorStatus(editor, L"Changes apply when you save.");
+        } catch (...) {
+            editor.valid = false;
+            EditorStatus(editor, L"Cannot read settings. Open TOML to repair the file, then Reread file.");
         }
-        editor.originalText = std::move(text);
-        editor.originalDocument = SettingsDocument(values);
-        editor.savedValues = values;
-        editor.valid = true;
-        editor.dirty = false;
-        EditorStatus(editor, L"Changes apply when you save.");
-    } catch (...) {
-        editor.valid = false;
-        EditorStatus(editor, L"Cannot read settings. Open TOML to repair the file, then Reread file.");
     }
-    editor.syncing = false;
     UpdateEditorEnabled(editor);
     UpdateEditorValidation(editor);
     UpdateEditorSurface(editor);
@@ -3029,6 +3024,17 @@ settingsjson::JsonObject EditorPageValues(SettingsEditor const& editor, int page
 bool SaveEditor(SettingsEditor& editor) {
     if (!editor.valid) return false;
     UpdateEditorValidation(editor);
+    auto revealInvalid = [&](size_t index) {
+        if (editor.search && !editor.search.Text().empty()) {
+            EditorSyncGuard guard(editor);
+            editor.search.Text(L"");
+        }
+        editor.navigation.SelectedIndex(kSettingFields[index].page);
+        UpdateEditorEnabled(editor);
+        if (editor.controls[index].disclosure) editor.controls[index].disclosure.IsChecked(true);
+        editor.controls[index].input.Focus(FocusState::Programmatic);
+        editor.controls[index].input.StartBringIntoView();
+    };
     settingsjson::JsonObject values;
     for (size_t i = 0; i < std::size(kSettingFields); ++i) {
         auto const& field = kSettingFields[i];
@@ -3045,10 +3051,7 @@ bool SaveEditor(SettingsEditor& editor) {
             if(!input.IsEnabled() && !ValidGlassColor(color)) color=editor.controls[i].lastValidColor;
             if (!ValidGlassColor(color)) {
                 EditorStatus(editor, (std::wstring(field.label) + L": Enter a color as #RRGGBB, for example #88AAFF.").c_str());
-                editor.navigation.SelectedIndex(field.page);
-                if(editor.controls[i].disclosure) editor.controls[i].disclosure.IsChecked(true);
-                input.Focus(FocusState::Programmatic);
-                input.StartBringIntoView();
+                revealInvalid(i);
                 return false;
             }
             values.Insert(field.key, settingsjson::JsonValue::CreateStringValue(color));
@@ -3060,10 +3063,7 @@ bool SaveEditor(SettingsEditor& editor) {
                 } else {
                     auto message=std::wstring(field.label)+L": "+EditorFieldError(editor.controls[i],field);
                     EditorStatus(editor,message.c_str());
-                    editor.navigation.SelectedIndex(field.page);
-                    if(editor.controls[i].disclosure) editor.controls[i].disclosure.IsChecked(true);
-                    input.Focus(FocusState::Programmatic);
-                    input.StartBringIntoView();
+                    revealInvalid(i);
                     return false;
                 }
             }
@@ -3105,7 +3105,7 @@ void UpdateEditorTheme(SettingsEditor& editor) {
     BOOL dark = RegGetValueW(HKEY_CURRENT_USER,
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS
-        ? !light : [&] { // No registry value: the system background's luminance, the same 0.179 the adaptive text uses.
+        ? !light : [&] {
             auto c = editor.systemColors.GetColorValue(UIColorType::Background);
             return PixelLuminance(uint32_t(c.R) << 16 | uint32_t(c.G) << 8 | c.B) < 0.179;
         }();
@@ -3133,7 +3133,6 @@ HCURSOR EditorSizingCursor(int hit) {
     return hit >= HTLEFT && hit <= HTBOTTOMRIGHT ? LoadCursorW(nullptr, cursors[hit - HTLEFT]) : nullptr;
 }
 
-// Each edge the hit moves keeps the press point's inset from it; the size stays at least `minimum`.
 RECT SizedFromCursor(RECT rect, int hit, POINT cursor, RECT inset, SIZE minimum) {
     if (hit == HTLEFT || hit == HTTOPLEFT || hit == HTBOTTOMLEFT)
         rect.left = std::min(cursor.x - inset.left, rect.right - minimum.cx);
@@ -3153,8 +3152,6 @@ LRESULT EditorFrameHitTest(SettingsEditor const& editor, POINT point) {
         point.y < rect.top || point.y >= rect.bottom) return HTNOWHERE;
     if (!IsZoomed(editor.window)) {
         int border = std::max(1, EditorScale(editor, 6));
-        // The window region rounds the corners off (radius + 2 px), so a corner's sizing
-        // zone runs along both of its edges out past the rounding to stay on screen.
         int corner = border + (editor.windowShapeRadius > 0 ? int(std::ceil(editor.windowShapeRadius)) + 2 : 0);
         bool left = point.x < rect.left + border, right = point.x >= rect.right - border;
         bool top = point.y < rect.top + border, bottom = point.y >= rect.bottom - border;
@@ -3172,7 +3169,7 @@ LRESULT EditorFrameHitTest(SettingsEditor const& editor, POINT point) {
     }
     if (point.y < rect.top + EditorScale(editor, kEditorCaptionHeight)) {
         int button = EditorScale(editor, kEditorCaptionButtonWidth);
-        int fromEdge = editor.rtl ? point.x - rect.left : rect.right - 1 - point.x; // The caption buttons sit at the reading end.
+        int fromEdge = editor.rtl ? point.x - rect.left : rect.right - 1 - point.x;
         if (fromEdge < button) return HTCLOSE;
         if (fromEdge < button * 2) return HTMAXBUTTON;
         if (fromEdge < button * 3) return HTMINBUTTON;
@@ -3186,7 +3183,6 @@ LRESULT EditorFrameHitTest(SettingsEditor const& editor, POINT point) {
 winrt::Windows::UI::Color EditorCaptionTint(SettingsEditor const& editor, size_t i) {
     int state = editor.captionStates[i];
     if (!state) return {};
-    // Windows' own opaque close pair: #C42B1C on hover, lightened while pressed so the press still reads.
     if (i == 2) return state == 2 ? winrt::Windows::UI::Color{255, 212, 84, 72} : winrt::Windows::UI::Color{255, 196, 43, 28};
     BYTE channel = editor.content.RequestedTheme() == ElementTheme::Dark ? 255 : 0;
     return {BYTE(state == 2 ? 72 : 40), channel, channel, channel};
@@ -3219,7 +3215,6 @@ void UpdateEditorCaption(SettingsEditor& editor) {
     for (size_t i = 0; i < editor.captionButtons.size(); ++i) {
         auto button = editor.captionButtons[i];
         auto tint = EditorCaptionTint(editor, i);
-        // The logical top-right corner: XAML's right-to-left flow mirrors the rendering, so it lands at the left there.
         button.CornerRadius(i == 2 && !maximized ? CornerRadius{0,8,0,0} : CornerRadius{});
         if (contrast && states[i])
             button.Foreground(Media::SolidColorBrush(systemColor(COLOR_HIGHLIGHTTEXT)));
@@ -3284,7 +3279,6 @@ void ApplyEditorLayout(SettingsEditor& editor,double width,double textScale) {
     editor.preview.caption.Visibility(compact?Visibility::Collapsed:Visibility::Visible);
     double actionWidth=(compact?width-std::min(300.0,184*textScale):420*textScale)-44;
     bool stacked=actionWidth<320*textScale;
-    // Stacked, the primary moves below the two secondaries, so the visual order is the Tab order.
     Controls::Grid::SetRow(editor.reload,0);
     Controls::Grid::SetRow(editor.openFile,0);
     Controls::Grid::SetRow(editor.save,stacked?1:0);
@@ -3343,8 +3337,6 @@ void CloseDiscardConfirm(SettingsEditor& editor) {
     else FocusEditor(editor, Hosting::XamlSourceFocusNavigationReason::First);
 }
 
-// Asks before a reread or close throws away unsaved edits. Same idiom as the
-// picker: a ContentDialog misbehaves in the island (see OpenCatalogPicker).
 void ConfirmDiscard(SettingsEditor& editor, UINT message, WPARAM wp) {
     CloseDiscardConfirm(editor);
     editor.confirmMessage = message;
@@ -3370,15 +3362,18 @@ void ConfirmDiscard(SettingsEditor& editor, UINT message, WPARAM wp) {
     auto discard = editor.confirmPanel.FindName(L"Discard").as<Controls::Button>();
     auto keep = editor.confirmPanel.FindName(L"Keep").as<Controls::Button>();
     editor.confirmDiscard = discard.Click(winrt::auto_revoke, [&editor](auto const&, auto const&) {
-        CloseDiscardConfirm(editor);
-        editor.dirty = false;
-        // Posted, not sent: the handler returns before WM_CLOSE destroys the island.
-        PostMessageW(editor.window, editor.confirmMessage, editor.confirmParam, 0);
+        GuardEditorEvent(L"confirm discard", [&] {
+            CloseDiscardConfirm(editor);
+            editor.dirty = false;
+            PostMessageW(editor.window, editor.confirmMessage, editor.confirmParam, 0);
+        });
     });
-    editor.confirmKeep = keep.Click(winrt::auto_revoke,
-        [&editor](auto const&, auto const&) { CloseDiscardConfirm(editor); });
-    editor.confirmLoaded = editor.confirmPanel.Loaded(winrt::auto_revoke,
-        [keep](auto const&, auto const&) { keep.Focus(FocusState::Keyboard); });
+    editor.confirmKeep = keep.Click(winrt::auto_revoke, [&editor](auto const&, auto const&) {
+        GuardEditorEvent(L"confirm keep", [&] { CloseDiscardConfirm(editor); });
+    });
+    editor.confirmLoaded = editor.confirmPanel.Loaded(winrt::auto_revoke, [keep](auto const&, auto const&) {
+        GuardEditorEvent(L"confirm loaded", [&] { keep.Focus(FocusState::Keyboard); });
+    });
     editor.root.Children().Append(editor.confirmPanel);
     editor.content.IsEnabled(false);
 }
@@ -3413,7 +3408,6 @@ bool RouteEditorFrameInput(SettingsEditor& editor, MSG const& message) {
         DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
         return true;
     }
-    // A caption button must also receive its release when dragged into the body.
     if (captured) {
         ScreenToClient(editor.window, &point);
         SendMessageW(editor.window, message.message, message.wParam, MAKELPARAM(point.x, point.y));
@@ -3432,8 +3426,6 @@ bool RouteEditorFrameInput(SettingsEditor& editor, MSG const& message) {
         if (doubleClick) nativeMessage = WM_NCLBUTTONDBLCLK;
     }
     RECT frame{};
-    // A maximized window restores mid-drag; the fraction keeps the cursor on the
-    // same part of the caption at the size Windows restores.
     if (nativeMessage == WM_NCLBUTTONDOWN && hit == HTCAPTION &&
         GetWindowRect(editor.window, &frame) && frame.right > frame.left && frame.bottom > frame.top)
         editor.dragGrip = std::pair{double(point.x - frame.left) / (frame.right - frame.left),
@@ -3442,10 +3434,9 @@ bool RouteEditorFrameInput(SettingsEditor& editor, MSG const& message) {
         GetWindowRect(editor.window, &frame))
         editor.sizeGrip = std::pair{hit, RECT{point.x - frame.left, point.y - frame.top,
                                               frame.right - point.x, frame.bottom - point.y}};
-    SendMessageW(editor.window, nativeMessage, hit, position); // Runs the whole move or size loop.
+    SendMessageW(editor.window, nativeMessage, hit, position);
     editor.dragGrip.reset();
     editor.sizeGrip.reset();
-    // In Explorer nothing else shows the sizing cursor over the frame.
     if (auto cursor = EditorSizingCursor(hit); cursor && nativeMessage == WM_NCMOUSEMOVE) SetCursor(cursor);
     return true;
 }
@@ -3523,8 +3514,9 @@ void CreateEditorContent(SettingsEditor& editor) {
         <TextBlock Text="Ultrawide" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
         <TextBlock Text="Taskbar settings" FontSize="12" TextWrapping="Wrap"/>
       </StackPanel>
-      <ListBox x:Name="Navigation" Grid.Row="1" Background="Transparent" BorderThickness="0"
+      <ListBox x:Name="Navigation" Grid.Row="1" Margin="-8,-4,-8,-4" Background="Transparent" BorderThickness="0"
                SelectedIndex="0" AutomationProperties.Name="Settings pages">
+        <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Margin="8,4,8,4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
         <ListBox.Resources>
           <!-- Glass mode only: the lens draws every state, and the inbox ListBoxItem template
                would fill a square over it. -->
@@ -3622,42 +3614,65 @@ void CreateEditorContent(SettingsEditor& editor) {
   <Border x:Name="EditorInspector" Grid.Row="1" Grid.Column="2" Margin="0,8,12,12"
           CornerRadius="32" Background="{ThemeResource SystemControlBackgroundAltHighBrush}">
     <Grid>
-    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <ScrollViewer x:Name="SettingsScroll" Padding="16,20,16,20"
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border x:Name="EditorSearchHost" Margin="16,14,16,8" CornerRadius="20" MinHeight="40" Padding="14,0,6,0">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <FontIcon x:Name="EditorSearchIcon" Glyph="&#xE721;" FontSize="14" Opacity="0.7"
+                  VerticalAlignment="Center" Margin="0,0,8,0" IsHitTestVisible="False"/>
+        <TextBox x:Name="EditorSearch" Grid.Column="1" PlaceholderText="Search settings…"
+                 BorderThickness="0" VerticalAlignment="Center"
+                 Padding="0,6,0,6" MinHeight="32" FontSize="13"
+                 AutomationProperties.Name="Search settings"/>
+        <Button x:Name="EditorSearchClear" Grid.Column="2" Width="28" Height="28" MinWidth="0" MinHeight="0"
+                Padding="0" CornerRadius="14" Background="Transparent" BorderThickness="0"
+                VerticalAlignment="Center" Visibility="Collapsed"
+                AutomationProperties.Name="Clear search" ToolTipService.ToolTip="Clear search">
+          <FontIcon Glyph="&#xE711;" FontSize="11"/>
+        </Button>
+      </Grid>
+    </Border>
+    <ScrollViewer x:Name="SettingsScroll" Grid.Row="1"
                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   HorizontalContentAlignment="Stretch" IsTabStop="False">
       <Grid>
         <Grid x:Name="SettingsGlass" IsHitTestVisible="False"/>
-        <StackPanel x:Name="AppearancePage">
-          <TextBlock Text="Taskbar appearance" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
-          <TextBlock Text="Shape your dock and choose how its content looks." FontSize="12" TextWrapping="Wrap"/>
-          <StackPanel x:Name="AppearanceFields"/>
-        </StackPanel>
-        <StackPanel x:Name="LiquidPage" Visibility="Collapsed">
-          <TextBlock Text="Liquid glass" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
-          <TextBlock Text="Tune the light, depth, and finish." FontSize="12" TextWrapping="Wrap"/>
-          <TextBlock x:Name="LiquidHint" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,12"/>
-          <Button x:Name="EnableLiquid" Content="Preview Liquid glass" HorizontalAlignment="Left"/>
-          <StackPanel x:Name="LiquidFields"/>
-        </StackPanel>
-        <StackPanel x:Name="TrayPage" Visibility="Collapsed">
-          <TextBlock Text="Tray icons" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
-          <TextBlock Text="Unify icon colors or choose your own artwork." FontSize="12" TextWrapping="Wrap" Margin="0,0,0,16"/>
-          <StackPanel x:Name="TrayFields"/>
-          <TextBlock Text="App tray icons" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,16,0,12"/>
-          <TextBlock x:Name="TrayStatus" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12" AutomationProperties.LiveSetting="Polite"/>
-          <StackPanel x:Name="TrayList"/>
-        </StackPanel>
-        <StackPanel x:Name="UiPage" Visibility="Collapsed">
-          <TextBlock Text="Settings UI" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
-          <TextBlock Text="Customize the window’s glass surfaces."
-                     FontSize="12" TextWrapping="Wrap"/>
-          <TextBlock x:Name="UiHint" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0" Visibility="Collapsed"/>
-          <StackPanel x:Name="UiFields"/>
+        <StackPanel x:Name="SettingsPagesHost" Margin="16,12,16,20">
+          <StackPanel x:Name="AppearancePage">
+            <TextBlock Text="Taskbar appearance" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <TextBlock Text="Shape your dock and choose how its content looks." FontSize="12" TextWrapping="Wrap"/>
+            <StackPanel x:Name="AppearanceFields"/>
+          </StackPanel>
+          <StackPanel x:Name="LiquidPage" Visibility="Collapsed">
+            <TextBlock Text="Liquid glass" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <TextBlock Text="Tune the light, depth, and finish." FontSize="12" TextWrapping="Wrap"/>
+            <TextBlock x:Name="LiquidHint" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,12"/>
+            <Button x:Name="EnableLiquid" Content="Preview Liquid glass" HorizontalAlignment="Left"/>
+            <StackPanel x:Name="LiquidFields"/>
+          </StackPanel>
+          <StackPanel x:Name="TrayPage" Visibility="Collapsed">
+            <TextBlock Text="Tray icons" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <TextBlock Text="Unify icon colors or choose your own artwork." FontSize="12" TextWrapping="Wrap" Margin="0,0,0,16"/>
+            <StackPanel x:Name="TrayFields"/>
+            <StackPanel x:Name="TrayAppsSection">
+              <TextBlock Text="App tray icons" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,16,0,12"/>
+              <TextBlock x:Name="TrayStatus" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12" AutomationProperties.LiveSetting="Polite"/>
+              <StackPanel x:Name="TrayList"/>
+            </StackPanel>
+          </StackPanel>
+          <StackPanel x:Name="UiPage" Visibility="Collapsed">
+            <TextBlock Text="Settings UI" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <TextBlock Text="Customize the window’s glass surfaces."
+                       FontSize="12" TextWrapping="Wrap"/>
+            <TextBlock x:Name="UiHint" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0" Visibility="Collapsed"/>
+            <StackPanel x:Name="UiFields"/>
+          </StackPanel>
+          <TextBlock x:Name="SearchEmpty" FontSize="13" TextWrapping="Wrap" Margin="4,16,4,0"
+                     Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
       </Grid>
     </ScrollViewer>
-  <Border x:Name="EditorFooter" Grid.Row="1" Margin="16,12,16,16">
+  <Border x:Name="EditorFooter" Grid.Row="2" Margin="16,12,16,16">
     <StackPanel Spacing="12">
       <TextBlock x:Name="Status" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center"
                  AutomationProperties.LiveSetting="Polite"/>
@@ -3711,7 +3726,7 @@ void CreateEditorContent(SettingsEditor& editor) {
     editor.bodyBackdrop = compositor.CreateSpriteVisual();
     Hosting::ElementCompositionPreview::SetElementChildVisual(
         find(L"EditorBodyBackdrop").as<Controls::Border>(), editor.bodyBackdrop);
-    sourceVisual.Opacity(0); // VisualSurface samples content without the source root's opacity.
+    sourceVisual.Opacity(0);
     editor.sidebar = find(L"EditorSidebar").as<Controls::Border>();
     editor.inspector = find(L"EditorInspector").as<Controls::Border>();
     editor.footer = find(L"EditorFooter").as<Controls::Border>();
@@ -3722,17 +3737,27 @@ void CreateEditorContent(SettingsEditor& editor) {
     for (size_t i = 0; i < editor.captionButtons.size(); ++i)
         editor.captionPressedTokens[i] = editor.captionButtons[i].RegisterPropertyChangedCallback(
             Controls::Primitives::ButtonBase::IsPressedProperty(),
-            [&editor](auto const&, auto const&) { UpdateEditorCaption(editor); });
+            [&editor](auto const&, auto const&) {
+                GuardEditorEvent(L"caption state", [&] { UpdateEditorCaption(editor); });
+            });
     for (size_t i = 0; i < editor.captionButtons.size(); ++i)
         editor.captionClicks[i] = editor.captionButtons[i].Click(winrt::auto_revoke,
             [&editor, i](auto const&, auto const&) {
-                UINT command = i == 0 ? SC_MINIMIZE : i == 2 ? SC_CLOSE :
-                    IsZoomed(editor.window) ? SC_RESTORE : SC_MAXIMIZE;
-                PostMessageW(editor.window, WM_SYSCOMMAND, command, 0);
+                GuardEditorEvent(L"caption click", [&] {
+                    UINT command = i == 0 ? SC_MINIMIZE : i == 2 ? SC_CLOSE :
+                        IsZoomed(editor.window) ? SC_RESTORE : SC_MAXIMIZE;
+                    PostMessageW(editor.window, WM_SYSCOMMAND, command, 0);
+                });
             });
     editor.navigation = find(L"Navigation").as<Controls::ListBox>();
     editor.scroll = find(L"SettingsScroll").as<Controls::ScrollViewer>();
     editor.contentLayer = find(L"SettingsGlass").as<Controls::Grid>();
+    editor.searchHost = find(L"EditorSearchHost").as<Controls::Border>();
+    editor.search = find(L"EditorSearch").as<Controls::TextBox>();
+    editor.searchClear = find(L"EditorSearchClear").as<Controls::Button>();
+    editor.searchEmpty = find(L"SearchEmpty").as<Controls::TextBlock>();
+    editor.trayAppsSection = find(L"TrayAppsSection").as<Controls::StackPanel>();
+    Automation::AutomationProperties::SetAcceleratorKey(editor.search, L"Ctrl+F");
     editor.pages = {find(L"AppearancePage").as<Controls::StackPanel>(),
                     find(L"LiquidPage").as<Controls::StackPanel>(),
                     find(L"TrayPage").as<Controls::StackPanel>(),
@@ -3747,45 +3772,61 @@ void CreateEditorContent(SettingsEditor& editor) {
     editor.uiHint = find(L"UiHint").as<Controls::TextBlock>();
     auto appearance = find(L"AppearanceFields").as<Controls::StackPanel>();
     auto liquid = find(L"LiquidFields").as<Controls::StackPanel>();
+    editor.liquidFields = liquid;
     auto tray = find(L"TrayFields").as<Controls::StackPanel>();
     auto ui = find(L"UiFields").as<Controls::StackPanel>();
     editor.trayList = find(L"TrayList").as<Controls::StackPanel>();
     editor.trayStatus = find(L"TrayStatus").as<Controls::TextBlock>();
-    editor.syncing = true;
-    std::array<Controls::StackPanel,4> containers{appearance,liquid,tray,ui};
-    auto targets=containers;
-    std::array<Controls::Primitives::ToggleButton,4> disclosures{nullptr,nullptr,nullptr,nullptr};
+    std::optional<EditorSyncGuard> initSync(std::in_place, editor);
+    std::array<Controls::StackPanel, 4> containers{appearance, liquid, tray, ui};
+    auto targets = containers;
+    std::array<Controls::Primitives::ToggleButton, 4> disclosures{nullptr, nullptr, nullptr, nullptr};
+    std::array<Controls::StackPanel, 4> disclosureBodies{nullptr, nullptr, nullptr, nullptr};
+    std::array<Controls::TextBlock, 4> sectionTitles{nullptr, nullptr, nullptr, nullptr};
     for (size_t i = 0; i < std::size(kSettingFields); ++i) {
         auto const& field = kSettingFields[i];
         auto& control = editor.controls[i];
         auto fields = targets[field.page];
         PCWSTR section = field.section;
         if (section) {
-            fields=containers[field.page];
-            disclosures[field.page]=nullptr;
-            if((field.page==1 && i!=FieldIndex(L"liquid.preset")) || (field.page==3 && i!=FieldIndex(L"ui.bodyBorder")) ||
-               (field.page==0 && i==FieldIndex(L"highlight.blobSize"))) {  // The highlight's expert rows fold away.
+            fields = containers[field.page];
+            disclosures[field.page] = nullptr;
+            disclosureBodies[field.page] = nullptr;
+            sectionTitles[field.page] = nullptr;
+            if (field.page == 0 && i == FieldIndex(L"highlight.blobSize")) {
                 EditorSection group;
-                group.page=field.page;group.title=section;
-                group.header=Controls::Primitives::ToggleButton();
+                group.page = field.page;
+                group.title = section;
+                group.header = Controls::Primitives::ToggleButton();
                 group.header.IsChecked(false);
                 group.header.HorizontalAlignment(HorizontalAlignment::Stretch);
                 group.header.HorizontalContentAlignment(HorizontalAlignment::Left);
-                group.header.MinHeight(40);group.header.Padding({12,8,12,8});
-                group.header.Margin({0,12,0,6});group.header.CornerRadius({8,8,8,8});
-                group.header.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold()); // 14 SemiBold, as the plain section titles.
-                Automation::AutomationProperties::SetName(group.header,std::wstring(section)+L" settings");
-                group.body=Controls::StackPanel();
-                size_t index=editor.sections.size();
-                group.checked=group.header.Checked(winrt::auto_revoke,[&editor,index](auto const&,auto const&) {
-                    UpdateEditorSection(editor.sections[index]);UpdateEditorSurface(editor);
+                group.header.MinHeight(40);
+                group.header.Padding({12, 8, 12, 8});
+                group.header.Margin({0, 12, 0, 6});
+                group.header.CornerRadius({8, 8, 8, 8});
+                group.header.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                Automation::AutomationProperties::SetName(group.header, std::wstring(section) + L" settings");
+                group.body = Controls::StackPanel();
+                size_t index = editor.sections.size();
+                group.checked = group.header.Checked(winrt::auto_revoke, [&editor, index](auto const&, auto const&) {
+                    GuardEditorEvent(L"section checked", [&] {
+                        UpdateEditorSection(editor.sections[index]);
+                        UpdateEditorSurface(editor);
+                    });
                 });
-                group.unchecked=group.header.Unchecked(winrt::auto_revoke,[&editor,index](auto const&,auto const&) {
-                    UpdateEditorSection(editor.sections[index]);UpdateEditorSurface(editor);
+                group.unchecked = group.header.Unchecked(winrt::auto_revoke, [&editor, index](auto const&, auto const&) {
+                    GuardEditorEvent(L"section unchecked", [&] {
+                        UpdateEditorSection(editor.sections[index]);
+                        UpdateEditorSurface(editor);
+                    });
                 });
                 UpdateEditorSection(group);
-                fields.Children().Append(group.header);fields.Children().Append(group.body);
-                fields=group.body;disclosures[field.page]=group.header;
+                fields.Children().Append(group.header);
+                fields.Children().Append(group.body);
+                fields = group.body;
+                disclosures[field.page] = group.header;
+                disclosureBodies[field.page] = group.body;
                 editor.sections.push_back(std::move(group));
             } else {
                 Controls::TextBlock title;
@@ -3793,12 +3834,15 @@ void CreateEditorContent(SettingsEditor& editor) {
                 title.FontSize(14);
                 title.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
                 title.TextWrapping(TextWrapping::Wrap);
-                title.Margin({0,24,0,10});
+                title.Margin({0, 24, 0, 10});
                 fields.Children().Append(title);
+                sectionTitles[field.page] = title;
             }
-            targets[field.page]=fields;
+            targets[field.page] = fields;
         }
-        control.disclosure=disclosures[field.page];
+        control.disclosure = disclosures[field.page];
+        control.disclosureBody = disclosureBodies[field.page];
+        control.sectionTitle = sectionTitles[field.page];
         auto card = Markup::XamlReader::Load(LR"XAML(
 <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -3818,20 +3862,30 @@ void CreateEditorContent(SettingsEditor& editor) {
         control.row = card.FindName(L"Row").as<Controls::Grid>();
         auto label = card.FindName(L"Label").as<Controls::TextBlock>();
         label.Text(field.label);
-        FrameworkElement cell = nullptr; // What the row's second column holds when it is more than the input.
+        FrameworkElement cell = nullptr;
         if (field.kind == SettingKind::Choice) {
             Controls::ComboBox choice;
             choice.MinWidth(152); choice.HorizontalAlignment(HorizontalAlignment::Right);
             for (auto const& item : field.choices) choice.Items().Append(winrt::box_value(item.label));
             control.input = choice;
             control.selection = choice.SelectionChanged(winrt::auto_revoke,
-                [&editor](auto const&, auto const&) { EditorChanged(editor); });
+                [&editor](auto const&, auto const&) {
+                    GuardEditorEvent(L"choice changed", [&] { EditorChanged(editor); });
+                });
         } else if (field.kind == SettingKind::Segmented) {
-            // The page scrolls; the list never needs to, so it cannot take the wheel.
             auto list = Markup::XamlReader::Load(LR"XAML(
 <ListBox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
          Padding="2" CornerRadius="8" BorderThickness="0" FontSize="13"
          ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+  <ListBox.Template>
+    <ControlTemplate TargetType="ListBox">
+      <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+              Padding="{TemplateBinding Padding}">
+        <ItemsPresenter/>
+      </Border>
+    </ControlTemplate>
+  </ListBox.Template>
   <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
 </ListBox>)XAML").as<Controls::ListBox>();
             for (auto const& item : field.choices) {
@@ -3847,22 +3901,22 @@ void CreateEditorContent(SettingsEditor& editor) {
             control.knob = {1, 1};
             control.selection = list.SelectionChanged(winrt::auto_revoke,
                 [&editor, i](auto const&, auto const& args) {
-                    auto& control = editor.controls[i];
-                    auto list = control.input.as<Controls::ListBox>();
-                    // Ctrl+click clears a single selection; a switch always has one segment on.
-                    if (list.SelectedIndex() < 0) {
-                        if (args.RemovedItems().Size()) list.SelectedItem(args.RemovedItems().GetAt(0));
-                        return;
-                    }
-                    // A reload places the knob; a change while editing slides it from where it was drawn.
-                    if (editor.syncing || control.segmentCard.Width <= 0) {
-                        control.knob = {1, 1};
-                    } else {
-                        control.segmentFrom = control.segmentCard;
-                        control.knob = {0, 1, 0};
-                        StartEditorMotion(editor);
-                    }
-                    EditorChanged(editor);
+                    GuardEditorEvent(L"segment changed", [&] {
+                        auto& control = editor.controls[i];
+                        auto list = control.input.as<Controls::ListBox>();
+                        if (list.SelectedIndex() < 0) {
+                            if (args.RemovedItems().Size()) list.SelectedItem(args.RemovedItems().GetAt(0));
+                            return;
+                        }
+                        if (editor.syncing || control.segmentCard.Width <= 0) {
+                            control.knob = {1, 1};
+                        } else {
+                            control.segmentFrom = control.segmentCard;
+                            control.knob = {0, 1, 0};
+                            StartEditorMotion(editor);
+                        }
+                        EditorChanged(editor);
+                    });
                 });
         } else if (field.kind == SettingKind::Toggle) {
             Controls::ToggleSwitch toggle;
@@ -3872,13 +3926,14 @@ void CreateEditorContent(SettingsEditor& editor) {
             control.input = toggle;
             control.toggled = toggle.Toggled(winrt::auto_revoke,
                 [&editor, i](auto const&, auto const&) {
-                    auto& knob = editor.controls[i].knob;
-                    float on = editor.controls[i].input.as<Controls::ToggleSwitch>().IsOn();
-                    // A reload places the knob; a change while editing slides it from where it is drawn.
-                    if (editor.syncing) knob = {on, on};
-                    else { knob.Retarget(on); StartEditorMotion(editor); }
-                    EditorChanged(editor);
-                    if (kSettingFields[i].page == 2 && !editor.syncing) RebuildTrayRows(editor);
+                    GuardEditorEvent(L"toggle changed", [&] {
+                        auto& knob = editor.controls[i].knob;
+                        float on = editor.controls[i].input.as<Controls::ToggleSwitch>().IsOn();
+                        if (editor.syncing) knob = {on, on};
+                        else { knob.Retarget(on); StartEditorMotion(editor); }
+                        EditorChanged(editor);
+                        if (kSettingFields[i].page == 2 && !editor.syncing) RebuildTrayRows(editor);
+                    });
                 });
         } else if (field.kind == SettingKind::Color) {
             Controls::TextBox color;
@@ -3895,13 +3950,15 @@ void CreateEditorContent(SettingsEditor& editor) {
             pair.Children().Append(control.swatch); pair.Children().Append(color);
             cell = pair;
             control.textChanged = color.TextChanging(winrt::auto_revoke,
-                [&editor](auto const&, auto const&) { EditorChanged(editor); });
+                [&editor](auto const&, auto const&) {
+                    GuardEditorEvent(L"color changed", [&] { EditorChanged(editor); });
+                });
         } else {
             Controls::TextBox number;
             number.Width(64);
             number.MaxLength(12);
             number.TextAlignment(TextAlignment::Right);
-            Input::InputScope scope; Input::InputScopeName name; // The touch keyboard opens its numeric layout.
+            Input::InputScope scope; Input::InputScopeName name;
             name.NameValue(Input::InputScopeNameValue::Number);
             scope.Names().Append(name); number.InputScope(scope);
             Documents::Typography::SetNumeralAlignment(number, FontNumeralAlignment::Tabular);
@@ -3917,49 +3974,48 @@ void CreateEditorContent(SettingsEditor& editor) {
             control.row.Children().Append(control.slider);
             control.textChanged = number.TextChanging(winrt::auto_revoke,
                 [&editor, i](auto const&, auto const&) {
-                    if (editor.syncing) return;
-                    auto const& c = editor.controls[i];
-                    int value{};
-                    editor.syncing = true;
-                    if (EditorNumber(c.input.as<Controls::TextBox>(), kSettingFields[i], value))
-                        c.slider.Value(value / kSettingFields[i].displayDivisor);
-                    editor.syncing = false;
-                    EditorChanged(editor);
+                    GuardEditorEvent(L"number changed", [&] {
+                        if (editor.syncing) return;
+                        auto const& c = editor.controls[i];
+                        int value{};
+                        {
+                            EditorSyncGuard guard(editor);
+                            if (EditorNumber(c.input.as<Controls::TextBox>(), kSettingFields[i], value))
+                                c.slider.Value(value / kSettingFields[i].displayDivisor);
+                        }
+                        EditorChanged(editor);
+                    });
                 });
             control.valueChanged = control.slider.ValueChanged(winrt::auto_revoke,
                 [&editor, i](auto const&, auto const&) {
-                    if (editor.syncing) return;
-                    auto const& c = editor.controls[i];
-                    editor.syncing = true;
-                    auto const& definition = kSettingFields[i];
-                    c.input.as<Controls::TextBox>().Text(EditorNumberText(
-                        static_cast<int>(std::lround(c.slider.Value() * definition.displayDivisor)), definition));
-                    editor.syncing = false;
-                    EditorChanged(editor);
+                    GuardEditorEvent(L"slider changed", [&] {
+                        if (editor.syncing) return;
+                        auto const& c = editor.controls[i];
+                        {
+                            EditorSyncGuard guard(editor);
+                            auto const& definition = kSettingFields[i];
+                            c.input.as<Controls::TextBox>().Text(EditorNumberText(
+                                static_cast<int>(std::lround(c.slider.Value() * definition.displayDivisor)), definition));
+                        }
+                        EditorChanged(editor);
+                    });
                 });
         }
         if (!cell) cell = control.input;
         Controls::Grid::SetColumn(cell, 1);
         if (field.kind == SettingKind::Segmented) {
-            // A wide switch stacks under its label and help, as a slider does, instead of squeezing them into a column.
             Controls::Grid::SetColumn(cell, 0); Controls::Grid::SetColumnSpan(cell, 2); Controls::Grid::SetRow(cell, 1);
             cell.HorizontalAlignment(HorizontalAlignment::Left); cell.Margin({0, 8, 0, 0});
         }
         control.input.VerticalAlignment(VerticalAlignment::Center);
         Automation::AutomationProperties::SetName(control.input, field.label);
         Automation::AutomationProperties::SetAutomationId(control.input, field.key);
-        // A UI row without help of its own explains the glass option as its Liquid row does.
         PCWSTR help = field.help ? field.help : field.mirrorOf ? SettingDefinition(field.mirrorOf).help : nullptr;
         control.helpLine = card.FindName(L"Help").as<Controls::TextBlock>();
         control.helpBrush = control.helpLine.Foreground();
         if (help) {
             Automation::AutomationProperties::SetHelpText(control.input, help);
             control.help=help;
-            // The one sentence the Settings UI rows share stays a hover tooltip; every other help is a visible line.
-            if (std::wstring_view(help) == kUiGlassHelp) {
-                Controls::ToolTipService::SetToolTip(control.row, winrt::box_value(help));
-                control.helpLine = nullptr;
-            }
         }
         control.row.Children().Append(cell);
         if(field.kind==SettingKind::Number || field.kind==SettingKind::Color) {
@@ -3975,45 +4031,71 @@ void CreateEditorContent(SettingsEditor& editor) {
             fields.Children().InsertAt(0, card);
         } else fields.Children().Append(card);
     }
+    editor.searchChanged = editor.search.TextChanged(winrt::auto_revoke,
+        [&editor](auto const&, auto const&) {
+            GuardEditorEvent(L"search changed", [&] {
+                if (editor.syncing) return;
+                UpdateEditorEnabled(editor);
+                editor.scroll.ChangeView(nullptr, 0.0, nullptr, true);
+                UpdateEditorSurface(editor);
+            });
+        });
+    editor.searchClearClick = editor.searchClear.Click(winrt::auto_revoke,
+        [&editor](auto const&, auto const&) {
+            GuardEditorEvent(L"search clear", [&] {
+                editor.search.Text(L"");
+                editor.search.Focus(FocusState::Programmatic);
+            });
+        });
+    editor.searchKeyDown = editor.search.KeyDown(winrt::auto_revoke,
+        [&editor](auto const&, Input::KeyRoutedEventArgs const& args) {
+            GuardEditorEvent(L"search key", [&] {
+                if (args.Key() == winrt::Windows::System::VirtualKey::Escape && !editor.search.Text().empty()) {
+                    editor.search.Text(L"");
+                    args.Handled(true);
+                }
+            });
+        });
     editor.navigationChanged = editor.navigation.SelectionChanged(winrt::auto_revoke,
         [&editor](auto const&, auto const&) {
-            // Before anything redraws: the page card slides on from where it was drawn.
-            if (editor.navCard.Width > 0) {
-                editor.navFrom = editor.navCard;
-                editor.navSlide = {0, 1, 0};
-                StartEditorMotion(editor);
-            }
-            int page = editor.navigation.SelectedIndex();
-            for (int i = 0; i < static_cast<int>(editor.pages.size()); ++i)
-                editor.pages[i].Visibility(page == i ? Visibility::Visible : Visibility::Collapsed);
-            // The incoming page fades in under the sliding card; opacity only, so it also runs with animation effects off.
-            // The fade runs on the pages' host grid, so the glass plates (a child visual of its SettingsGlass sibling)
-            // fade with the text instead of appearing at full strength under it.
-            if (page >= 0 && page < int(editor.pages.size())) {
-                auto host = editor.pages[page].Parent().try_as<UIElement>();
-                auto incoming = Hosting::ElementCompositionPreview::GetElementVisual(host ? host : editor.pages[page].as<UIElement>());
-                auto fade = incoming.Compositor().CreateScalarKeyFrameAnimation();
-                fade.InsertKeyFrame(0, 0);
-                fade.InsertKeyFrame(1, 1, incoming.Compositor().CreateCubicBezierEasingFunction({0.33f, 1.f}, {0.68f, 1.f}));
-                fade.Duration(std::chrono::milliseconds(120));
-                incoming.StartAnimation(L"Opacity", fade);
-            }
-            editor.scroll.ChangeView(nullptr, 0.0, nullptr, true);
-            if (page == 2) RequestTrayCatalog(editor);
-            UpdateEditorSurface(editor);
+            GuardEditorEvent(L"navigation changed", [&] {
+                if (editor.search && !editor.search.Text().empty()) {
+                    EditorSyncGuard guard(editor);
+                    editor.search.Text(L"");
+                }
+                if (editor.navCard.Width > 0) {
+                    editor.navFrom = editor.navCard;
+                    editor.navSlide = {0, 1, 0};
+                    StartEditorMotion(editor);
+                }
+                int page = editor.navigation.SelectedIndex();
+                UpdateEditorEnabled(editor);
+                if (page >= 0 && page < int(editor.pages.size())) {
+                    auto host = editor.pages[page].Parent().try_as<UIElement>();
+                    auto incoming = Hosting::ElementCompositionPreview::GetElementVisual(host ? host : editor.pages[page].as<UIElement>());
+                    auto fade = incoming.Compositor().CreateScalarKeyFrameAnimation();
+                    fade.InsertKeyFrame(0, 0);
+                    fade.InsertKeyFrame(1, 1, incoming.Compositor().CreateCubicBezierEasingFunction({0.33f, 1.f}, {0.68f, 1.f}));
+                    fade.Duration(std::chrono::milliseconds(120));
+                    incoming.StartAnimation(L"Opacity", fade);
+                }
+                editor.scroll.ChangeView(nullptr, 0.0, nullptr, true);
+                if (page == 2) RequestTrayCatalog(editor);
+                UpdateEditorSurface(editor);
+            });
         });
-    // ViewChanged runs a frame or two before the scrolled offsets are readable: the render loop watches the content
-    // layer's position and runs the pass once it has moved.
     editor.surfaceScrolled = editor.scroll.ViewChanged(winrt::auto_revoke,
-        [&editor](auto const&, auto const&) { editor.surfaceDueFrames = 12; StartEditorMotion(editor); });
-    // Glass lenses follow dragged thumbs, expanding sections and resizes.
+        [&editor](auto const&, auto const&) {
+            GuardEditorEvent(L"scroll changed", [&] { editor.surfaceDueFrames = 12; StartEditorMotion(editor); });
+        });
     editor.layoutUpdated = editor.content.LayoutUpdated(winrt::auto_revoke,
         [&editor](auto const&, auto const&) { UpdateEditorSurface(editor, false); });
-    // A TextBox owns the clear button in its template.
     auto glassControl = [&editor](Input::PointerRoutedEventArgs const& args) {
         FrameworkElement found{nullptr};
         for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != editor.content;
              node = Media::VisualTreeHelper::GetParent(node)) {
+            if (node == editor.searchClear) return FrameworkElement{nullptr};
+            if (node == editor.search || node == editor.searchHost) return editor.searchHost.as<FrameworkElement>();
             if (node.try_as<Controls::TextBox>()) return node.as<FrameworkElement>();
             if (!found && (node.try_as<Controls::Primitives::ButtonBase>() || node.try_as<Controls::ListBoxItem>() ||
                            node.try_as<Controls::ToggleSwitch>() || node.try_as<Controls::Slider>() ||
@@ -4022,15 +4104,36 @@ void CreateEditorContent(SettingsEditor& editor) {
         }
         return found;
     };
-    // Controls handle their own presses, so the glass listens to handled events too.
     auto onPointer = [&editor](RoutedEvent const& event, auto handle) {
         auto handler = winrt::box_value(Input::PointerEventHandler(
             [handle](auto const&, Input::PointerRoutedEventArgs const& args) { try { handle(args); } catch (...) {} }));
         editor.content.AddHandler(event, handler, true);
         editor.pressEvents.emplace_back(event, handler);
     };
-    onPointer(UIElement::PointerPressedEvent(), [&editor, glassControl](auto const& args) {
-        if (auto control = glassControl(args)) SetEditorPress(editor, control, true);
+    auto handleFocus = [&editor](RoutedEventArgs const& args, bool focused) {
+        try {
+            for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != editor.content;
+                 node = Media::VisualTreeHelper::GetParent(node)) {
+                if (node == editor.search) { SetEditorFocus(editor, editor.searchHost, focused); return; }
+                if (auto box = node.try_as<Controls::TextBox>()) { SetEditorFocus(editor, box, focused); return; }
+            }
+        } catch (...) {}
+    };
+    editor.focusIn = editor.content.GotFocus(winrt::auto_revoke,
+        [handleFocus](auto const&, RoutedEventArgs const& args) { handleFocus(args, true); });
+    editor.focusOut = editor.content.LostFocus(winrt::auto_revoke,
+        [handleFocus](auto const&, RoutedEventArgs const& args) { handleFocus(args, false); });
+    onPointer(UIElement::PointerPressedEvent(), [&editor, glassControl](Input::PointerRoutedEventArgs const& args) {
+        if (auto control = glassControl(args)) {
+            if (control == editor.searchHost && editor.search) {
+                bool insideSearch = false;
+                for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != editor.searchHost;
+                     node = Media::VisualTreeHelper::GetParent(node))
+                    if (node == editor.search) { insideSearch = true; break; }
+                if (!insideSearch) editor.search.Focus(FocusState::Pointer);
+            }
+            SetEditorPress(editor, control, true);
+        }
     });
     for (auto const& event : {UIElement::PointerReleasedEvent(), UIElement::PointerCanceledEvent(),
                               UIElement::PointerCaptureLostEvent()})
@@ -4043,8 +4146,8 @@ void CreateEditorContent(SettingsEditor& editor) {
     };
     onPointer(UIElement::PointerMovedEvent(), [hover, glassControl](auto const& args) { hover(glassControl(args)); });
     onPointer(UIElement::PointerExitedEvent(), [hover](auto const&) { hover(nullptr); });
-    auto command =[window = editor.window](int id) {
-        SendMessageW(window, WM_COMMAND, id, 0);
+    auto command = [window = editor.window](int id) {
+        GuardEditorEvent(L"command", [&] { SendMessageW(window, WM_COMMAND, id, 0); });
     };
     editor.saveClick = editor.save.Click(winrt::auto_revoke,
         [command](auto const&, auto const&) { command(kEditorSave); });
@@ -4052,21 +4155,21 @@ void CreateEditorContent(SettingsEditor& editor) {
         [command](auto const&, auto const&) { command(kEditorReload); });
     editor.openFileClick = editor.openFile.Click(winrt::auto_revoke,
         [command](auto const&, auto const&) { command(kEditorOpenFile); });
-    editor.enableLiquidClick=editor.enableLiquid.Click(winrt::auto_revoke,
-        [&editor](auto const&,auto const&) {
-            editor.syncing=true;
-            auto theme=editor.controls[FieldIndex(L"theme")].input.as<Controls::ComboBox>();
-            if(theme.SelectedIndex()==int(DockTheme::Liquid))
-                editor.controls[FieldIndex(L"liquid.preset")].input.as<Controls::ComboBox>().SelectedIndex(0);
-            else theme.SelectedIndex(int(DockTheme::Liquid));
-            editor.syncing=false;EditorChanged(editor);
+    editor.enableLiquidClick = editor.enableLiquid.Click(winrt::auto_revoke,
+        [&editor](auto const&, auto const&) {
+            GuardEditorEvent(L"enable liquid", [&] {
+                {
+                    EditorSyncGuard guard(editor);
+                    editor.controls[FieldIndex(L"theme")].input.as<Controls::ComboBox>().SelectedIndex(int(DockTheme::Liquid));
+                }
+                EditorChanged(editor);
+            });
         });
     CreateEditorPreview(editor);
+    initSync.reset();
     ReloadEditor(editor);
 }
 
-// A window that moves, shows or hides under the editor sends no capture frame,
-// so without this the backdrop sees it only on the 250 ms re-scan.
 void CALLBACK EditorBackdropEvent(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG child, DWORD, DWORD) {
     HWND editorWindow = g_editorWindow;
     if (g_stopping || !window || object != OBJID_WINDOW || child != CHILDID_SELF || !editorWindow) return;
@@ -4085,8 +4188,6 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
         }
         if (!editor) return DefWindowProcW(window, message, wp, lp);
         if (message == WM_NCCALCSIZE && lp) {
-            // Keep the sizing/maximize styles, but make the entire frame client
-            // area. The XAML header supplies its own caption and window buttons.
             if (IsZoomed(window)) {
                 MONITORINFO monitor{};
                 monitor.cbSize = sizeof(monitor);
@@ -4098,7 +4199,6 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
         if (message == WM_NCHITTEST)
             return EditorFrameHitTest(*editor, {short(LOWORD(lp)), short(HIWORD(lp))});
         if (message == WM_SETCURSOR) {
-            // The frame's own hit, not lp's: a child's WM_SETCURSOR reaches here with its HTCLIENT.
             POINT cursor{};
             HCURSOR sizing = GetCursorPos(&cursor) ? EditorSizingCursor(EditorFrameHitTest(*editor, cursor)) : nullptr;
             if (sizing) {
@@ -4110,7 +4210,7 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
             editor->framePointerOver = true;
             editor->captionHovered = EditorCaptionButton(int(wp)) ? int(wp) : 0;
             UpdateEditorCaption(*editor);
-            return 0; // InputSite pointer exit, not native mouse tracking, ends this hover.
+            return 0;
         }
         if (message == WM_NCMOUSELEAVE) {
             editor->framePointerOver = false;
@@ -4156,8 +4256,6 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
             UpdateEditorCaption(*editor);
         }
         if (message == WM_SETFOCUS && editor->island && editor->child) {
-            // Re-activation can focus the Win32 host while XAML still remembers
-            // a focused TextBox. Return native focus to the island's input site.
             FocusEditor(*editor, Hosting::XamlSourceFocusNavigationReason::Restore);
             if (editor->iconPicker.open)
                 editor->iconPicker.search.Focus(FocusState::Keyboard);
@@ -4184,12 +4282,10 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
                                 EditorBackdropEvent, 0, 0, WINEVENT_OUTOFCONTEXT)};
             if (!editor->backdropHooks[0] || !editor->backdropHooks[1])
                 Wh_Log(L"[UWSET] backdrop window hooks failed error=%lu", GetLastError());
-            // For the window's lifetime, glass or solid: the preview's text sample needs it on the solid path too.
             SetTimer(window, kEditorBackdropTimerId, 250, nullptr);
             return 0;
         }
         if (message == WM_SIZE) {
-            // A layout costs a resize step; skip it when neither the size nor the show state changed.
             if (std::exchange(editor->laidOutSize, std::pair{wp, lp}) != std::pair{wp, lp}) LayoutEditor(*editor);
             if (wp == SIZE_MINIMIZED) CloseEditorPreview(*editor);
             else if (!editor->preview.renderer) UpdateEditorPreview(*editor);
@@ -4205,7 +4301,6 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
         }
         if (message == WM_GETMINMAXINFO) {
             auto info = reinterpret_cast<MINMAXINFO*>(lp);
-            // Larger text needs a taller inspector, or the stacked footer pushes Save out of view.
             double textScale = std::clamp(double(editor->systemColors.TextScaleFactor()), 1.0, 3.0);
             info->ptMinTrackSize = {EditorScale(*editor, 1000), EditorScale(*editor, int(620 + 180 * (textScale - 1)))};
             MONITORINFO monitor{};
@@ -4261,7 +4356,7 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
             } else if (GetWindowRect(window, &current)) {
                 proposed = current;
             }
-            SetCursor(EditorSizingCursor(hit)); // Explorer's arrow would otherwise show while held.
+            SetCursor(EditorSizingCursor(hit));
             return TRUE;
         }
         if (message == WM_MOVE && editor->content) UpdateEditorPosition(*editor);
@@ -4324,7 +4419,6 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
         }
         if (message == WM_CLOSE) {
             CloseCatalogPicker(*editor);
-            // CloseSettingsEditor waits on this thread; a programmatic close must never wait on the user.
             if (editor->dirty && !g_editorCancel && !g_stopping) { ConfirmDiscard(*editor, WM_CLOSE, 0); return 0; }
             if (editor->filePicker) editor->filePicker->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
             DestroyWindow(window);
@@ -4336,6 +4430,7 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
             editor->colorsChanged.revoke();
             editor->textScaleChanged.revoke();
             editor->effectsChanged.revoke();
+            StopEditorMotion(*editor);
             CloseEditorPreview(*editor);
             CloseEditorSurface(*editor);
             g_editorWindow = nullptr;
@@ -4393,7 +4488,6 @@ DWORD WINAPI SettingsEditorThread(void*) {
                 RemovePropW(editor.child, kEditorFrameProperty);
                 winrt::throw_last_error();
             }
-            // 1 = right-to-left reading layout for the user's Windows display language (not the regional format).
             wchar_t uiLanguage[LOCALE_NAME_MAX_LENGTH]{};
             LCIDToLocaleName(GetUserDefaultUILanguage(), uiLanguage, LOCALE_NAME_MAX_LENGTH, 0);
             DWORD layout{};
@@ -4402,17 +4496,18 @@ DWORD WINAPI SettingsEditorThread(void*) {
             editor.rtl = layout == 1;
             CreateEditorContent(editor);
             editor.root = Controls::Grid();
-            // On the root, so the content, the picker and the discard panel (all its children) inherit the direction.
             editor.root.FlowDirection(editor.rtl ? FlowDirection::RightToLeft : FlowDirection::LeftToRight);
             editor.root.Children().Append(editor.content);
             editor.island.Content(editor.root);
             UpdateEditorTheme(editor);
             editor.takeFocus = editor.island.TakeFocusRequested(winrt::auto_revoke,
                 [&editor](auto const&, Hosting::DesktopWindowXamlSourceTakeFocusRequestedEventArgs const& args) {
-                    auto reason = args.Request().Reason();
-                    if (reason == Hosting::XamlSourceFocusNavigationReason::First ||
-                        reason == Hosting::XamlSourceFocusNavigationReason::Last)
-                        FocusEditor(editor, reason);
+                    GuardEditorEvent(L"take focus", [&] {
+                        auto reason = args.Request().Reason();
+                        if (reason == Hosting::XamlSourceFocusNavigationReason::First ||
+                            reason == Hosting::XamlSourceFocusNavigationReason::Last)
+                            FocusEditor(editor, reason);
+                    });
                 });
             int width = std::min(EditorScale(editor, 1280), static_cast<int>(monitor.rcWork.right - monitor.rcWork.left));
             int height = std::min(EditorScale(editor, 840), static_cast<int>(monitor.rcWork.bottom - monitor.rcWork.top));
@@ -4451,6 +4546,13 @@ DWORD WINAPI SettingsEditorThread(void*) {
                     if (!editor.iconPicker.open && !editor.confirmPanel) SendMessageW(window, WM_COMMAND, kEditorSave, 0);
                     continue;
                 }
+                if (message.message == WM_KEYDOWN && message.wParam == 'F' && GetKeyState(VK_CONTROL) < 0) {
+                    if (!editor.iconPicker.open && !editor.confirmPanel && editor.search) {
+                        editor.search.Focus(FocusState::Keyboard);
+                        editor.search.SelectAll();
+                    }
+                    continue;
+                }
                 BOOL handled{};
                 winrt::check_hresult(native->PreTranslateMessage(&message, &handled));
                 if (handled) continue;
@@ -4477,12 +4579,18 @@ DWORD WINAPI SettingsEditorThread(void*) {
         editor.textScaleChanged.revoke();
         editor.effectsChanged.revoke();
         editor.navigationChanged.revoke();
+        editor.searchChanged.revoke();
+        editor.searchClearClick.revoke();
+        editor.searchKeyDown.revoke();
+        editor.focusIn.revoke();
+        editor.focusOut.revoke();
         editor.surfaceScrolled.revoke();
         editor.layoutUpdated.revoke();
         StopEditorMotion(editor);
         for (auto const& [event, handler] : editor.pressEvents) editor.content.RemoveHandler(event, handler);
         editor.pressEvents.clear();
         editor.presses.clear();
+        editor.focuses.clear();
         editor.hovered = nullptr;
         editor.saveClick.revoke();
         editor.reloadClick.revoke();
@@ -4497,7 +4605,7 @@ DWORD WINAPI SettingsEditorThread(void*) {
         editor.trayRows.clear();
         CloseCatalogPicker(editor);
         editor.preview.refreshClick.revoke();
-        editor.valid = false; // Preview readers skip the controls this tail clears; WM_DESTROY closes the preview again.
+        editor.valid = false;
         CloseEditorPreview(editor);
         CloseEditorSurface(editor);
         editor.controls = {};
@@ -4578,7 +4686,7 @@ struct SettingsMenuEntry {
     winrt::weak_ref<Controls::MenuFlyoutSeparator> separator;
     winrt::event_token click{};
 };
-[[clang::no_destroy]] std::vector<SettingsMenuEntry> g_settingsMenus; // Owner thread only.
+[[clang::no_destroy]] std::vector<SettingsMenuEntry> g_settingsMenus;
 constexpr PCWSTR kSettingsMenuName = L"WindhawkUltrawideLocalSettings";
 
 void RemoveSettingsMenuEntry(SettingsMenuEntry const& entry) {
@@ -4782,30 +4890,24 @@ DockInsets GetButtonInsets(DockInsets insets, double height,
     return {insets.top + padding, insets.bottom + padding};
 }
 
-// Smaller tray's band: the dock's insets with the far side, away from the screen edge, grown by the drop.
 DockInsets TrayInsets(DockInsets insets, bool taskbarAtTop, double drop) {
     return taskbarAtTop ? DockInsets{insets.top, insets.bottom + drop} : DockInsets{insets.top + drop, insets.bottom};
 }
 
 constexpr winrt::Windows::UI::Color kButtonAttentionTint{255,232,72,68};
 
-// Tray Agenda's elevated highlight (tray-agenda.wh.cpp 4110-4116): a flat white fill under a 1-DIP border that fades
-// from top to bottom. Its hover alpha is our rest step; hover and pressed add the same offsets in both themes.
-constexpr uint8_t kElevationFillAlpha[2][3]{{0x99,0xA2,0xAC},{0x0F,0x18,0x22}};  // [dark][rest,hover,pressed]
-constexpr winrt::Windows::UI::Color kElevationBorder[2][2]{  // [dark][top,bottom]; the shader's hover-lens rim reads the same macros.
+constexpr uint8_t kElevationFillAlpha[2][3]{{0x99,0xA2,0xAC},{0x0F,0x18,0x22}};
+constexpr winrt::Windows::UI::Color kElevationBorder[2][2]{
     {{UW_ELEVATION_LIGHT_TOP,0,0,0},{UW_ELEVATION_LIGHT_BOTTOM,0,0,0}},
     {{UW_ELEVATION_DARK_TOP,255,255,255},{UW_ELEVATION_DARK_BOTTOM,255,255,255}}};
-constexpr std::chrono::milliseconds kElevationFade{83};  // Tray Agenda's fill transition (tray-agenda.wh.cpp 4193).
+constexpr std::chrono::milliseconds kElevationFade{83};
 
-// What a button's visual state groups say about it. Pressed counts as hovered, so a plate holds through a click.
 struct ButtonStates { bool hovered{}, pressed{}, active{}, attention{}; };
 
-// The elevated fill for a state; transparent while the button requests attention, where the native alert fill wins.
 winrt::Windows::UI::Color ElevationFill(bool dark, ButtonStates const& states) {
     return {states.attention ? uint8_t(0) : kElevationFillAlpha[dark][states.pressed ? 2 : states.hovered ? 1 : 0],255,255,255};
 }
 
-// Whether the elevated plate shows at all: hovered, pressed, the foreground window's, or our border over the alert fill.
 bool ElevationShown(ButtonStates const& states) { return states.hovered || states.active || states.attention; }
 
 bool ButtonLensFits(double width,double height) { return width>2 && height>2; }
@@ -4820,9 +4922,6 @@ std::array<winrt::Windows::UI::Color,2> ButtonRimColors(bool dark) {
             dark?Color{0x0F,255,255,255}:Color{0x0F,0,0,0}};
 }
 
-// Orientation only swaps the two insets, so their sum is identical before and
-// after the native taskbar is resolved. Lets Refresh check the height it was
-// handed without reaching for the window.
 double DockInsetSum(double height) {
     auto insets = PlanDockInsets(false, height, g_dockEdgeDistance);
     return insets.top + insets.bottom;
@@ -4833,46 +4932,31 @@ double EffectiveDockRadius(double width, double height) {
                     std::max(0.0, std::min(width, height) / 2));
 }
 
-// How far an outline on the screen edge runs past it: beyond its rounded corners and
-// the widest inner border line (10 DIP), so neither shows along the edge.
 double DockBleed(DockShape shape, double radius) {
     return shape != DockShape::Island ? std::max(radius, 11.0) : 0;
 }
 
-// ---- Dock outline ----------------------------------------------------------
-// The hull is the visible band's bounding box, animated off Start. The outline is rounded polygons whose corners
-// hang off the hull's left or right edge at fixed offsets and sit at fixed depths from its far side, so every point
-// of the silhouette is affine in the hull's left edge: the compositor morphs it with that one value and the shader
-// rebuilds it from the sampled hull.
 enum class HullEdge { Left, Right };
 struct Anchor {
     HullEdge edge{};
     float offset{};
     bool operator==(Anchor const&) const = default;
 };
-// An outline's corner: x hangs off a hull edge, depth is DIP in from the hull's far side (the band height
-// is the screen edge, deeper is past it), and radius is its fillet's, 0 for a sharp corner.
 struct DockCorner {
     Anchor x;
     float depth{}, radius{};
     bool operator==(DockCorner const&) const = default;
 };
-using DockPolygon = std::vector<DockCorner>; // Closed, clockwise for a bottom taskbar.
+using DockPolygon = std::vector<DockCorner>;
 struct DockOutline {
-    std::vector<DockPolygon> polygons{}; // One per bar; empty for the hull itself.
+    std::vector<DockPolygon> polygons{};
     float radius{};
-    bool atTop{}; // The screen edge is the hull's top: the polygons' depths then run up from its bottom.
-    // From the last button's edge to the tray content's: Plan puts the tray this far after the buttons. Separate's grows
-    // with whatever its facing ends reach toward each other.
+    bool atTop{};
     double gap{kGap};
-    // How far the outline runs past the hull's right edge on screen: the tray end's curve, which FitDock keeps on it.
     double reach{};
     bool operator==(DockOutline const&) const = default;
 };
-// The hull itself: the clip keeps the hull geometry and the shader its own distance.
 bool HullOnly(DockOutline const& outline) { return outline.polygons.empty(); }
-// One upright box of the dock radius from the hull's far side to one depth: Edge's hull carried past the screen edge
-// by the bleed, which a rounded rect of the hull's width draws.
 bool BleedBox(DockOutline const& outline) {
     if (outline.polygons.size() != 1 || outline.polygons[0].size() != 4) return false;
     auto const& box = outline.polygons[0];
@@ -4880,17 +4964,13 @@ bool BleedBox(DockOutline const& outline) {
            box[2].depth == box[3].depth &&
            std::ranges::all_of(box, [&](DockCorner const& corner) { return corner.radius == outline.radius; });
 }
-// A rounded rect can't draw two bars, a flare, a drop or a slant, so those outlines are a traced path.
 bool NeedsPath(DockOutline const& outline) { return !HullOnly(outline) && !BleedBox(outline); }
-// How deep the outline runs in from the hull's far side: the band, or further by the bleed where its deepest corner
-// is carried past the screen edge.
 float OutlineDepth(DockOutline const& outline, float band) {
     float depth = band;
     for (auto const& polygon : outline.polygons)
         for (auto const& corner : polygon) depth = std::max(depth, corner.depth);
     return depth;
 }
-// How far the outline reaches past the hull's sides on the band: an outer flare, or a slanted wall's lean.
 double OutlineReach(DockOutline const& outline, double band) {
     double reach = 0;
     auto outward = [](DockCorner const& corner, double x) { return corner.x.edge == HullEdge::Left ? -x : x; };
@@ -4899,7 +4979,6 @@ double OutlineReach(DockOutline const& outline, double band) {
             auto const& a = polygon[i];
             auto const& b = polygon[(i + 1) % n];
             if (a.depth <= band) reach = std::max(reach, outward(a, a.x.offset));
-            // A wall running past the screen edge reaches as far as it crosses it.
             if (a.x.edge == b.x.edge && (a.depth - band) * (b.depth - band) < 0)
                 reach = std::max(reach, outward(a, a.x.offset + (b.x.offset - a.x.offset) * (band - a.depth) / (b.depth - a.depth)));
         }
@@ -4907,19 +4986,15 @@ double OutlineReach(DockOutline const& outline, double band) {
 }
 
 constexpr double kMinTrayBand = 24;
-// Smaller tray's drop on a band: the one place the reduction is clamped.
 double TrayDrop(DockStyle const& style, double band) {
     return std::clamp(style.trayReduction, 0.0, std::max(0.0, band - kMinTrayBand));
 }
 
-// A polygon corner's fillet as offsets from the corner, along the hull and in depth: where it leaves the run into
-// the corner, where it joins the run out, its centre, and its signed turn (positive convex). Zero for a sharp corner.
 struct DockFillet { double inX{}, inDepth{}, outX{}, outDepth{}, centreX{}, centreDepth{}, sweep{}; };
 // From the polygon alone, never from a traced hull: the morph's second keyframe hull is inverted, which would turn
 // every run between the two hull edges around.
 std::vector<DockFillet> Fillets(DockPolygon const& polygon) {
     auto direction = [](DockCorner const& from, DockCorner const& to) -> std::array<double, 2> {
-        // Corners on opposite hull edges are a hull's width apart, so the run between them is along the hull.
         if (from.x.edge != to.x.edge) return {to.x.edge == HullEdge::Right ? 1.0 : -1.0, 0.0};
         double dx = to.x.offset - from.x.offset, dy = to.depth - from.depth, length = std::hypot(dx, dy);
         return {dx / length, dy / length};
@@ -4937,57 +5012,26 @@ std::vector<DockFillet> Fillets(DockPolygon const& polygon) {
     return fillets;
 }
 
-// How far a curved end keeps outside a content plate: Smaller tray's step from the last button's, and an end without an
-// icon beside it from its content's.
 constexpr double kSlantClearance = 6;
-// The gap every curve beside an icon leaves beside it, moving in or out to it.
 constexpr double kIconGap = 24;
-// An icon beside an end: inset from the end's hull edge to the icon's outer side, and its depth span from the hull's far
-// side.
 struct IconBox { double inset{}, top{}, bottom{}; };
-// What an end keeps clear of, from the settings: the first button's plate, its corner radius already clamped
-// to half the button's width, and the last tray item's highlight, and the icons every end with one keeps kIconGap
-// from: Start's and the last visible tray item's, inset from the hull edges, and the last button's and the first tray
-// item's, each inset from its bar's edge, kDockPadding from its content, to its side facing the other bar.
-// Unified's step keeps the gap from the last button's.
 struct DockContent {
     double buttonPadding{}, buttonRadius{}, trayPadding{}, trayRadius{};
     std::optional<IconBox> buttonIcon{}, trayIcon{}, lastButtonIcon{}, firstTrayIcon{};
 };
 
-// One rounded polygon per bar. Every wall leans out by k = tan(slant) per DIP of depth, upright at a Curve angle of 90,
-// Separate's facing walls toward each other. Edge arc's walls end in an S onto the screen edge, a convex corner and a
-// concave flare tangent where they meet, and Smaller tray's step is an S of the same kind; every S's arcs take one
-// radius, the shorter bar's. The corner radius rounds what is no S: an Island's far corner and toe, Edge's far
-// corner. Each wall then moves in or out until it leaves kIconGap beside its icon, or without one until it is
-// kSlantClearance outside its content's plate; an upright wall that does not flare stays on its hull edge, so the
-// default dock is still the hull itself. Separate's bars stand where their facing ends come barGap apart at their
-// nearest. The step moves toward the buttons until it leaves kIconGap beside the last button's icon or comes
-// kSlantClearance from its plate.
-// `square`, when a distance, runs the tray's outer end square that far past the hull's right edge, past the screen's
-// side: where the dock doesn't fit its curve (FitDock).
 DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius, double band, bool atTop,
                         DockContent const& content, double square = NAN) {
     double k = std::tan(style.slant * 3.14159265358979323846 / 180), h = std::sqrt(1 + k * k), tau = h - k;
     double bleed = DockBleed(style.shape, radius), drop = TrayDrop(style, band);
     bool arc = style.shape == DockShape::EdgeArc;
     DockOutline outline{.radius = static_cast<float>(radius), .atTop = atTop};
-    // An S of height H is H h long and both its arcs' tangents take R tau of that, so the one radius that fills it,
-    // leaving no straight run, is R = H h / (2 tau), which is H / (2 (1 - cos angle)) at the Curve angle. Every S takes
-    // the tray band's, the shorter bar's, so both bars curve alike: a taller wall runs straight at the Curve angle
-    // between its two arcs. Nothing else sets it.
     double sRadius = (band - drop) * h / (2 * tau);
-    // A leaning wall of `run` is run * h long, and a lone convex fillet there takes radius * tau of it, an Island's toe
-    // radius / tau more; a dropped wall's far corner rounds at most at half its band. The corners that are no S take
-    // the corner radius as far as every wall allows it, the same in both layouts.
     double rounding = radius;
     for (double run : {band, band - drop}) {
         rounding = std::min(rounding, run * h / (style.shape == DockShape::Island ? tau + 1 / tau : tau));
         if (run < band) rounding = std::min(rounding, run / 2);
     }
-    // A content plate, inset from the hull edge it hangs off and unbounded away from it, by depth. An icon's plate counts
-    // only the wall beside it: with Smaller tray the far fillet sits just above the last tray icon, and measuring from it
-    // would hold the wall far out.
     struct Plate { double inset, top, bottom, radius; bool beside{}; };
     auto plate = [&](double inset, DockInsets insets, double corner) {
         double bottom = band - insets.bottom;
@@ -4997,48 +5041,33 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
     auto trayInsets = GetButtonInsets(TrayInsets({0, 0}, false, drop), band, content.trayPadding);
     Plate buttons = plate(kDockPadding, buttonInsets, content.buttonRadius);
     Plate tray = plate(kDockPadding, trayInsets, content.trayRadius);
-    // Unified's last button, seen from the ramp: it ends a gap before the tray content.
     Plate lastButton = plate(kDockPadding + trayWidth + kGap, buttonInsets, content.buttonRadius);
     auto icon = [](IconBox const& box) { return Plate{box.inset, box.top, box.bottom, 0, true}; };
-    // An icon's plate with its inset counted from `edge` on: a facing icon's from its bar's edge, where its wall starts,
-    // and the last button's from the buttons' edge for Unified's step.
     auto iconFrom = [&](std::optional<IconBox> box, double edge) {
         std::optional<Plate> result;
         if (box) box->inset += edge, result = icon(*box);
         return result;
     };
-    // What a wall keeps its distance from: kIconGap beside its icon, Start's, the last tray icon or a facing end's, or
-    // without one its content's plate, the first button's for Start. A square end runs past the screen's side where
-    // the dock doesn't fit its curve.
     enum class Role { Start, TrayEnd, Facing, Square };
     struct Wall { HullEdge edge; double x, outward, drop; bool flared; Role role; Plate plate{}; std::optional<Plate> icon{}; };
-    // A wall's corners from its far corner to the screen edge, in the order a right wall is traced.
     auto corners = [&](Wall const& wall) {
         auto at = [&](double x, double depth, double cornerRadius) {
             return DockCorner{{wall.edge, static_cast<float>(x)}, static_cast<float>(depth), static_cast<float>(cornerRadius)};
         };
         double run = band - wall.drop, foot = wall.x + wall.outward * run * k;
-        // Upright and sharp: its corners lie past the screen's side.
         if (wall.role == Role::Square) return DockPolygon{at(wall.x, wall.drop, 0), at(wall.x, band + bleed, 0)};
-        // A flared wall's far corner and its flare are its S's two arcs.
         double curve = wall.flared ? sRadius : rounding;
         DockPolygon list{at(wall.x, wall.drop, curve)};
         if (wall.flared) {
-            // The concave flare turns from the wall onto the screen edge and meets it at the tip.
             double tip = foot + wall.outward * curve * tau;
             list.insert(list.end(), {at(foot, band, curve), at(tip, band, 0), at(tip, band + bleed, 0)});
         } else if (style.shape == DockShape::Island) {
             list.push_back(at(foot, band, rounding));
         } else {
-            // Past the screen edge. A leaning wall's rounded corner there would start above it, so only an upright
-            // wall rounds, which keeps Edge's bleed box a rounded rect.
             list.push_back(at(foot + wall.outward * bleed * k, band + bleed, k > 0 ? 0 : rounding));
         }
         return list;
     };
-    // The points of the polygon's corners [first, first + count) in tracing order: their fillets and the runs between
-    // them, 0.1 DIP apart at most. The least room and gap below sit where the points pass nearest the plate, so they
-    // read within a few thousandths of a DIP.
     auto walk = [&](DockPolygon const& polygon, size_t first, size_t count, auto const& visit) {
         auto fillets = Fillets(polygon);
         auto steps = [](double length) { return std::max(1, static_cast<int>(std::ceil(length / 0.1))); };
@@ -5062,8 +5091,6 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
     auto over = [](Plate const& plate, double depth) {
         return std::max({0.0, plate.top + plate.radius - depth, depth - (plate.bottom - plate.radius)});
     };
-    // The points beside an icon's plate, and where the walk crosses its top and bottom rows: a leaning wall's gap beside
-    // the icon is least on its top row, or on its bottom row where an Island's toe turns back in.
     auto beside = [&](DockPolygon const& polygon, size_t first, size_t count, Plate const& plate, auto const& visit) {
         double previousX = NAN, previousDepth = NAN;
         walk(polygon, first, count, [&](double x, double depth) {
@@ -5074,10 +5101,6 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
             previousX = x, previousDepth = depth;
         });
     };
-    // How far those corners, on the plate's outward side, can move toward it. Moved by u, a point meets the plate grown
-    // by the clearance once u reaches the point's room on its depth row, so they stop at their points' least room. A
-    // wall's far side and edge side run along the hull, so moving doesn't bring them closer.
-    // A plate stops the wall at its edge. An icon's gap may also move a wall out, when the icon sits nearer the end.
     auto room = [&](DockPolygon const& polygon, size_t first, size_t count, double outward, Plate const& plate, double clearance,
                     bool outwardToo = false) {
         double grown = plate.radius + clearance, least = INFINITY;
@@ -5097,17 +5120,11 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
         polygon.insert(polygon.end(), leftCorners.rbegin(), leftCorners.rend() - 1);
         return polygon;
     };
-    // A bar with its walls moved in, and how far each wall's outline reaches out past its far corner on screen.
     struct Bar { Wall left, right; DockPolygon ramp; double leftReach, rightReach; };
     auto place = [&](Wall left, Wall right, DockPolygon ramp) {
-        // Moving a wall or the ramp moves its corners alike, so the rooms of the polygon built at the start stay right.
         auto polygon = build(left, right, ramp);
         size_t leftCount = corners(left).size(), rightCount = corners(right).size(), leftFirst = polygon.size() + 1 - leftCount;
         if (!ramp.empty()) {
-            // From the tray content's edge toward the buttons until it leaves kIconGap beside the last button's icon,
-            // whose rows it shares only near its foot, or comes kSlantClearance from that button's plate, which its
-            // upper part passes over; at most until the S ends where the plate does: a drop shallower than the button
-            // padding never meets it.
             double end = ramp.back().x.offset + Fillets(polygon)[ramp.size()].outX + lastButton.inset;
             double shift = std::min(room(polygon, 1, ramp.size(), 1, lastButton, kSlantClearance), end);
             if (auto box = iconFrom(content.lastButtonIcon, lastButton.inset - kDockPadding))
@@ -5116,11 +5133,8 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
         }
         auto moveIn = [&](Wall& wall, size_t first, size_t count) {
             if (wall.role == Role::Square) return;
-            // An upright wall that does not flare is a straight line on its hull edge with no curve to keep clear, and
-            // moving it in would cost the hull and bleed-box fast paths their shapes.
             if (k == 0 && !wall.flared) return;
             double in = wall.icon ? room(polygon, first, count, wall.outward, *wall.icon, kIconGap, true) : INFINITY;
-            // Nothing of the wall beside the icon, or no icon, leaves it on its plate.
             if (!std::isfinite(in)) in = room(polygon, first, count, wall.outward, wall.plate, kSlantClearance);
             wall.x -= wall.outward * in;
         };
@@ -5136,8 +5150,6 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
         };
         return Bar{left, right, ramp, reach(left, leftFirst, leftCount), reach(right, 1 + ramp.size(), rightCount)};
     };
-    // Start's end, beside the first button and its icon, and the tray's outer end: square, `square` past the hull edge
-    // and so past the screen's side, where the dock doesn't fit its curve; else the curve beside the last tray icon.
     Wall start{HullEdge::Left, 0, -1, 0, arc, Role::Start, buttons,
                content.buttonIcon ? std::optional<Plate>(icon(*content.buttonIcon)) : std::nullopt};
     Wall trayEnd = std::isfinite(square)
@@ -5145,10 +5157,6 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
         : Wall{HullEdge::Right, 0, 1, drop, arc, Role::TrayEnd, tray,
                content.trayIcon ? std::optional<Plate>(icon(*content.trayIcon)) : std::nullopt};
     if (style.layout == DockLayout::Separate) {
-        // Each facing end hugs the content beside it, its plate kDockPadding in from the bar's edge where the wall
-        // starts. The button bar's is placed against a provisional tray bar and then moved over: the tray content sits
-        // gap after the last button, where each bar spans from its content's edge to its facing end's nearest point
-        // and barGap parts the two.
         double trayBar = trayWidth + 2 * kDockPadding, provisional = -(trayBar + style.barGap);
         Plate lastButtonPlate = plate(kDockPadding - provisional, buttonInsets, content.buttonRadius),
               firstTrayPlate = plate(kDockPadding - trayBar, trayInsets, content.trayRadius);
@@ -5168,10 +5176,6 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
     } else {
         DockPolygon ramp;
         if (drop > 0) {
-            // The step is a convex fillet and a concave one at the S radius. A drop at least the tray band leans at the
-            // Curve angle with a straight run between them; a shorter one leans at the shallower phi whose two arcs
-            // span the drop, 2 R (1 - cos phi). It starts at the tray content's edge, and place moves it toward the
-            // buttons.
             double stepK = k, stepTau = tau;
             if (drop < band - drop) {
                 double phi = std::acos(1 - drop / (2 * sRadius));
@@ -5184,7 +5188,6 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
         }
         auto dock = place(start, trayEnd, ramp);
         outline.reach = dock.right.x + dock.rightReach;
-        // Unified Island's upright box is the hull itself: nothing to draw or pack beyond it.
         if (drop > 0 || k > 0 || style.shape != DockShape::Island || std::isfinite(square))
             outline.polygons.push_back(build(dock.left, dock.right, dock.ramp));
     }
@@ -5193,10 +5196,6 @@ DockOutline MakeOutline(DockStyle const& style, double trayWidth, double radius,
 
 struct DockHull { float left{}, top{}, right{}, bottom{}; };
 
-// Appends the outline's polygons at a hull as one closed figure each: per corner a line to its fillet's start, then
-// the fillet in cubics of at most a quarter turn each. Every point is a fixed offset from its corner, so the segment
-// structure depends on the outline alone, never on the hull, and a linear morph between two traces is exact for every
-// hull left edge between them.
 void TraceOutline(ID2D1GeometrySink* sink, DockOutline const& outline, DockHull const& hull) {
     double farSide = outline.atTop ? hull.bottom : hull.top, inward = outline.atTop ? -1 : 1;
     for (auto const& polygon : outline.polygons) {
@@ -5210,7 +5209,6 @@ void TraceOutline(ID2D1GeometrySink* sink, DockOutline const& outline, DockHull 
             };
             if (i) sink->AddLine(at(fillet.inX, fillet.inDepth));
             else sink->BeginFigure(at(fillet.inX, fillet.inDepth), D2D1_FIGURE_BEGIN_FILLED);
-            // A quarter turn is one cubic: the guard keeps rounding from splitting it.
             int arcs = static_cast<int>(std::ceil(std::abs(fillet.sweep) / (3.14159265358979323846 / 2) - 1e-9));
             double rho = corner.radius, step = arcs ? fillet.sweep / arcs : 0, k = 4.0 / 3 * std::tan(step / 4) * rho;
             double a = std::atan2(fillet.inDepth - fillet.centreDepth, fillet.inX - fillet.centreX);
@@ -5224,7 +5222,6 @@ void TraceOutline(ID2D1GeometrySink* sink, DockOutline const& outline, DockHull 
     }
 }
 
-// The taskbar and the editor both trace, so the shared factory is the multithreaded one.
 ID2D1Factory* OutlineFactory() {
     static winrt::com_ptr<ID2D1Factory> factory = [] {
         winrt::com_ptr<ID2D1Factory> created;
@@ -5252,8 +5249,6 @@ IGeometrySource2DInterop : IUnknown {
     virtual HRESULT STDMETHODCALLTYPE TryGetGeometryUsingFactory(ID2D1Factory*, ID2D1Geometry**) = 0;
 };
 __CRT_UUID_DECL(IGeometrySource2DInterop, 0x0657AF73, 0x53FD, 0x47CF, 0x84, 0xFF, 0xC8, 0x49, 0x2D, 0x2A, 0x80, 0xA3)
-// The compositor reads a CompositionPath's Direct2D geometry through this interop, on the thread
-// that set the path, and never asks for a factory-specific copy.
 struct GeometrySource : winrt::implements<GeometrySource, winrt::Windows::Graphics::IGeometrySource2D,
                                           IGeometrySource2DInterop> {
     winrt::com_ptr<ID2D1Geometry> geometry;
@@ -5272,13 +5267,10 @@ CompositionPath OutlinePath(DockOutline const& outline, DockHull const& hull) {
     return CompositionPath(source.as<winrt::Windows::Graphics::IGeometrySource2D>());
 }
 
-// ---- Drawn outline ---------------------------------------------------------
 DrawnOutline::Kind OutlineKind(DockOutline const& outline) {
     using Kind = DrawnOutline::Kind;
     return NeedsPath(outline) ? Kind::Path : HullOnly(outline) ? Kind::Hull : Kind::Bleed;
 }
-// The live dock's outline on its hull: the hull geometry itself, a bleed box at the hull's rest rect until BindBleed
-// binds it, or a path that is empty until FollowOutline keys its morph off the hull, both in the same pass.
 DrawnOutline HullOutline(CompositionRoundedRectangleGeometry const& hull, DockOutline const& outline) {
     auto kind = OutlineKind(outline);
     if (kind == DrawnOutline::Kind::Hull) return {kind, hull};
@@ -5294,7 +5286,6 @@ void RoundBleed(DrawnOutline const& outline, float radius) {
     if (outline.kind == DrawnOutline::Kind::Bleed)
         outline.geometry.as<CompositionRoundedRectangleGeometry>().CornerRadius({radius, radius});
 }
-// Edge's outline is bound to the hull, like the tray, so it moves in the hull's compositor frame.
 void BindBleed(DrawnOutline const& outline, CompositionRoundedRectangleGeometry const& hull,
                CompositionPropertySet const& metrics) {
     if (outline.kind != DrawnOutline::Kind::Bleed) return;
@@ -5319,9 +5310,6 @@ void StopOutline(DrawnOutline const& outline) {
         outline.geometry.StopAnimation(L"Size");
     }
 }
-// The preview's outline at a hull that stands still: the trace there, or the bleed box's rounded rect, the hull
-// carried past the screen edge by Edge's bleed. Returns whether it made a new geometry, which whatever held the old
-// one has to take up.
 bool SetOutline(DrawnOutline& drawn, Compositor const& compositor, DockOutline const& outline, DockHull const& hull) {
     auto kind = OutlineKind(outline);
     bool path = kind == DrawnOutline::Kind::Path;
@@ -5343,102 +5331,85 @@ bool SetOutline(DrawnOutline& drawn, Compositor const& compositor, DockOutline c
 }
 
 struct LiquidSettings {
-    float zRadius{40};
-    float refraction{0.69f};
-    float chroma{0.05f};
-    float edgeHighlight{0.05f};
-    float specular{};
-    float fresnel{1};
-    float opacity{1};
-    float brightness{};
+    float surface{1};
+    float bezelWidth{16};
+    float thickness{20};
+    float refractiveIndex{1.5f};
+    float refraction{1.0f};
+    float aberration{0.25f};
     float blur{};
-    float model{}, surface{};
-    float bezelWidth{12}, thickness{20}, refractiveIndex{1.5f};
-    float magnification{}, distortion{}, saturation{}, tint{};
-    float lighting{}, lightAngle{-1.04719755f}, rimOpacity{0.4f}, rimSaturation{4};
-    float shadowOpacity{}, shadowBlur{12}, shadowOffset{4};
-    float rimRefraction{0.5f}, rimWidth{3}, bevelSharpness{10}, cornerBoost{};
-    float rippleStrength{}, rippleWavelength{12}, edgeWidth{}, edgeSoftness{1};
-    float frostEdge{0.15f}, coupledChroma{}, dyeRed{1}, dyeGreen{1};
-    float dyeBlue{1}, dyeStrength{}, fluidStrength{}, fluidRadius{0.35f};
-    float fluidViscosity{0.65f}, glintMode{}, glintStrength{0.15f}, glintSpeed{0.5f};
-    float glintSize{0.35f}, boundaryFade{2}, extraPadding0{}, extraPadding1{};
+    float sharpRimBlur{0.25f};
+    float bodySaturation{1.30f};
+    float bodyBrightness{1.02f};
+    float bodyTint{0.06f};
+    float bodyTintR{1.0f};
+    float bodyTintG{1.0f};
+    float bodyTintB{1.0f};
+    float bodyTintMode{};
+    float lightAngle{-1.04719755f};
+    float rimOpacity{0.4f};
+    float rimSaturation{4.0f};
+    float rimBounce{0.35f};
+    float fresnel{0.25f};
+    float dpiScale{1.0f};
+    float padding0{}, padding1{}, padding2{}, padding3{};
 } g_liquidSettings;
-static_assert(sizeof(LiquidSettings) == 49 * sizeof(float));
+static_assert(sizeof(LiquidSettings) == 25 * sizeof(float));
 
 void ScaleLiquidSettings(LiquidSettings& value, float scale) {
-    value.zRadius *= scale; value.bezelWidth *= scale; value.thickness *= scale;
-    value.rimWidth *= scale; value.rippleWavelength *= scale;
-    value.edgeWidth *= scale; value.boundaryFade *= scale;
+    value.bezelWidth *= scale;
+    value.thickness *= scale;
+    value.dpiScale = scale;
 }
 
-LiquidSettings ApplyLiquidPreset(std::wstring_view preset,
-                                 LiquidSettings custom) {
-    if (preset != L"regular" && preset != L"frosted" && preset != L"dark")
-        return custom;
-    // The original optical defaults match ybouane/liquidglass; added effects
-    // default off. Frosted and Dark retain the reference site's only
-    // optical overrides: {blurAmount: 0.25} and {brightness: -0.3, blurAmount: 0.25}.
-    LiquidSettings result;
-    if (preset != L"regular") result.blur = 0.25f;
-    if (preset == L"dark") result.brightness = -0.3f;
-    return result;
+void ResolveBodyTintTheme(LiquidSettings& value, bool dark) {
+    if (value.bodyTintMode < 0.5f) {
+        value.bodyTintR = dark ? 24.0f / 255.0f : 1.0f;
+        value.bodyTintG = dark ? 26.0f / 255.0f : 1.0f;
+        value.bodyTintB = dark ? 32.0f / 255.0f : 1.0f;
+    }
 }
 
 LiquidSettings ReadLiquidSettings(settingsjson::JsonObject const& settings) {
     auto percent = [&settings](PCWSTR key) { return LocalClamped(settings, key) / 100.0f; };
     LiquidSettings result;
-    auto choice = [&](PCWSTR key) { return static_cast<float>(LocalChoice(settings, key)); };
-    result.zRadius = float(LocalClamped(settings, L"liquid.zRadius"));
-    result.refraction = percent(L"liquid.refraction");
-    result.chroma = percent(L"liquid.chromaticAberration");
-    result.edgeHighlight = percent(L"liquid.edgeHighlight");
-    result.specular = percent(L"liquid.specular");
-    result.fresnel = percent(L"liquid.fresnel");
-    result.opacity = percent(L"liquid.opacity");
-    result.brightness = percent(L"liquid.brightness");
-    result.blur = percent(L"liquid.blur");
-    result.model = choice(L"liquid.model");
-    result.surface = choice(L"liquid.surface");
+    result.surface = static_cast<float>(LocalChoice(settings, L"liquid.surface"));
     result.bezelWidth = float(LocalClamped(settings, L"liquid.bezelWidth"));
     result.thickness = float(LocalClamped(settings, L"liquid.thickness"));
-    result.refractiveIndex = percent(L"liquid.refractiveIndex"); // Stored in hundredths, so percent reads the index.
-    result.magnification = percent(L"liquid.magnification");
-    result.distortion = percent(L"liquid.distortion");
-    result.saturation = percent(L"liquid.saturation");
-    result.tint = percent(L"liquid.tint");
-    result.lighting = choice(L"liquid.lighting");
+    result.refractiveIndex = percent(L"liquid.refractiveIndex");
+    result.refraction = percent(L"liquid.refraction");
+    result.aberration = LocalBool(settings, L"liquid.aberrationEnabled") ? percent(L"liquid.aberration") : 0.0f;
+    result.blur = percent(L"liquid.blur");
+    result.sharpRimBlur = LocalBool(settings, L"liquid.sharpRimBlur") ? 0.25f : 0.0f;
+    bool bodyEnabled = LocalBool(settings, L"liquid.bodyEnabled");
+    result.bodySaturation = bodyEnabled ? percent(L"liquid.bodySaturation") : 1.0f;
+    result.bodyBrightness = bodyEnabled ? percent(L"liquid.bodyBrightness") : 1.0f;
+    result.bodyTint = bodyEnabled ? percent(L"liquid.bodyTint") : 0.0f;
+    auto tintChoice = LocalString(settings, L"liquid.bodyTintColor");
+    if (tintChoice == L"white") {
+        result.bodyTintMode = 1.0f;
+        result.bodyTintR = result.bodyTintG = result.bodyTintB = 1.0f;
+    } else if (tintChoice == L"dark") {
+        result.bodyTintMode = 1.0f;
+        result.bodyTintR = 24.0f / 255.0f;
+        result.bodyTintG = 26.0f / 255.0f;
+        result.bodyTintB = 32.0f / 255.0f;
+    } else if (tintChoice == L"custom") {
+        result.bodyTintMode = 1.0f;
+        unsigned rgb = wcstoul(LocalString(settings, L"liquid.bodyTintCustomColor").c_str() + 1, nullptr, 16);
+        result.bodyTintR = ((rgb >> 16) & 255) / 255.0f;
+        result.bodyTintG = ((rgb >> 8) & 255) / 255.0f;
+        result.bodyTintB = (rgb & 255) / 255.0f;
+    } else {
+        result.bodyTintMode = 0.0f;
+        result.bodyTintR = result.bodyTintG = result.bodyTintB = 1.0f;
+    }
     result.lightAngle = LocalClamped(settings, L"liquid.lightAngle") * (3.14159265f / 180);
     result.rimOpacity = percent(L"liquid.rimOpacity");
     result.rimSaturation = percent(L"liquid.rimSaturation");
-    result.shadowOpacity = percent(L"liquid.shadowOpacity");
-    result.shadowBlur = float(LocalClamped(settings, L"liquid.shadowBlur"));
-    result.shadowOffset = float(LocalClamped(settings, L"liquid.shadowOffset"));
-    result.rimRefraction = percent(L"liquid.rimRefraction");
-    result.rimWidth = float(LocalClamped(settings, L"liquid.rimWidth"));
-    result.bevelSharpness = float(LocalClamped(settings, L"liquid.bevelSharpness"));
-    result.cornerBoost = percent(L"liquid.cornerBoost");
-    result.rippleStrength = percent(L"liquid.rippleStrength");
-    result.rippleWavelength = float(LocalClamped(settings, L"liquid.rippleWavelength"));
-    result.edgeWidth = float(LocalClamped(settings, L"liquid.edgeWidth"));
-    result.edgeSoftness = percent(L"liquid.edgeSoftness");
-    result.frostEdge = percent(L"liquid.frostEdge");
-    result.coupledChroma = choice(L"liquid.dispersion");
-    auto dye = LocalString(settings, L"liquid.dye");
-    unsigned rgb = wcstoul(dye.c_str() + 1, nullptr, 16);
-    result.dyeRed = ((rgb >> 16) & 255) / 255.0f;
-    result.dyeGreen = ((rgb >> 8) & 255) / 255.0f;
-    result.dyeBlue = (rgb & 255) / 255.0f;
-    result.dyeStrength = percent(L"liquid.dyeStrength");
-    result.fluidStrength = percent(L"liquid.fluidStrength");
-    result.fluidRadius = percent(L"liquid.fluidRadius");
-    result.fluidViscosity = percent(L"liquid.fluidViscosity");
-    result.glintMode = choice(L"liquid.glintMode");
-    result.glintStrength = percent(L"liquid.glintStrength");
-    result.glintSpeed = percent(L"liquid.glintSpeed");
-    result.glintSize = percent(L"liquid.glintSize");
-    result.boundaryFade = float(LocalClamped(settings, L"liquid.boundaryFade"));
-    return ApplyLiquidPreset(LocalString(settings, L"liquid.preset"), result);
+    result.rimBounce = LocalBool(settings, L"liquid.asymmetricRim") ? percent(L"liquid.rimBounce") : 1.0f;
+    result.fresnel = LocalBool(settings, L"liquid.fresnelEnabled") ? percent(L"liquid.fresnel") : 0.0f;
+    return result;
 }
 
 DockBorder ReadBorder(settingsjson::JsonObject const& settings, PCWSTR prefix) {
@@ -5457,75 +5428,20 @@ DockBorder ReadBorder(settingsjson::JsonObject const& settings, PCWSTR prefix) {
 }
 
 LiquidSettings ReadUiLiquidSettings(settingsjson::JsonObject const& ui, float scale) {
-    // Reuse the optical decoder with only UI values, never taskbar settings.
     settingsjson::JsonObject optics;
     for (auto const& field : kSettingFields) {
         if (!field.mirrorOf) continue;
-        optics.Insert(field.mirrorOf, field.kind == SettingKind::Choice || field.kind == SettingKind::Color ?
-            settingsjson::JsonValue::CreateStringValue(LocalString(ui, field.key)) :
-            settingsjson::JsonValue::CreateNumberValue(LocalInt(ui, field.key) / field.displayDivisor));
+        optics.Insert(field.mirrorOf,
+            field.kind == SettingKind::Toggle ?
+                settingsjson::JsonValue::CreateBooleanValue(LocalBool(ui, field.key)) :
+            field.kind == SettingKind::Choice || field.kind == SettingKind::Color ?
+                settingsjson::JsonValue::CreateStringValue(LocalString(ui, field.key)) :
+                settingsjson::JsonValue::CreateNumberValue(LocalInt(ui, field.key) / field.displayDivisor));
     }
     auto result = ReadLiquidSettings(optics);
     ScaleLiquidSettings(result, scale);
     return result;
 }
-
-// A shadow-only sibling avoids clipping the shadow to the glass itself. The
-// mask shares the compositor's animated geometry, including between GPU frames.
-struct GlassShadow {
-    Controls::Panel parent{nullptr};
-    Controls::Canvas host{nullptr};
-    ShapeVisual mask{nullptr};
-    CompositionVisualSurface surface{nullptr};
-    SpriteVisual visual{nullptr};
-    DropShadow shadow{nullptr};
-
-    GlassShadow(Controls::Panel const& panel, FrameworkElement const& before,
-                CompositionGeometry const& geometry) {
-        auto compositor = geometry.Compositor();
-        host = Controls::Canvas();
-        host.IsHitTestVisible(false);
-        host.HorizontalAlignment(HorizontalAlignment::Left);
-        host.VerticalAlignment(VerticalAlignment::Top);
-        auto shape = compositor.CreateSpriteShape(geometry);
-        shape.FillBrush(compositor.CreateColorBrush({255, 255, 255, 255}));
-        mask = compositor.CreateShapeVisual();
-        mask.Shapes().Append(shape);
-        surface = compositor.CreateVisualSurface();
-        surface.SourceVisual(mask);
-        shadow = compositor.CreateDropShadow();
-        shadow.Color({255, 0, 0, 0});
-        shadow.Mask(compositor.CreateSurfaceBrush(surface));
-        visual = compositor.CreateSpriteVisual();
-        visual.Shadow(shadow);
-        Hosting::ElementCompositionPreview::SetElementChildVisual(host, visual);
-        uint32_t index{};
-        if (!panel.Children().IndexOf(before, index))
-            throw winrt::hresult_error(E_PENDING);
-        panel.Children().InsertAt(index, host);
-        parent = panel;
-    }
-    void Update(winrt::Windows::Foundation::Numerics::float2 size,
-                winrt::Windows::Foundation::Numerics::float2 origin,
-                LiquidSettings const& optics) {
-        host.Width(size.x); host.Height(size.y);
-        host.Translation({origin.x, origin.y, 0});
-        mask.Size(size); visual.Size(size); surface.SourceSize(size);
-        shadow.Opacity(optics.shadowOpacity * optics.opacity);
-        shadow.BlurRadius(optics.shadowBlur);
-        shadow.Offset({0, optics.shadowOffset, 0});
-    }
-    ~GlassShadow() {
-        try {
-            if (host) Hosting::ElementCompositionPreview::SetElementChildVisual(host, nullptr);
-        } catch (...) {}
-        try {
-            uint32_t index{};
-            if (parent && parent.Children().IndexOf(host, index))
-                parent.Children().RemoveAt(index);
-        } catch (...) {}
-    }
-};
 
 Media::AcrylicBrush GlassMaterial(bool frosted, bool dark) {
     Media::AcrylicBrush acrylic;
@@ -5571,7 +5487,6 @@ TaskbarConfiguration_GetFrameSize_t TaskbarConfiguration_GetFrameSize_Original;
 double WINAPI TaskbarConfiguration_GetFrameSize_Hook(int taskbarSize) {
     double height = TaskbarConfiguration_GetFrameSize_Original(taskbarSize);
     double adjustment = DockFrameAdjustment(g_dockEdgeDistance);
-    // taskbar-icon-size returns an absolute height.
     if (adjustment != 0 && !g_dockingDisabled &&
         (taskbarSize == 1 || taskbarSize == 2) &&
         std::isfinite(height) && height > 0 && height + adjustment > 0 &&
@@ -5580,9 +5495,6 @@ double WINAPI TaskbarConfiguration_GetFrameSize_Hook(int taskbarSize) {
     return height;
 }
 
-// ---- taskbar.dll symbol lookup and XAML root discovery ------------------
-// Same taskbar.dll root lookup used by hide-start-button and
-// taskbar-centered-start-split-icons.
 void* g_taskBandVtable{};
 void* g_secondaryTaskBandVtable{};
 using GetTaskbarHost_t = void*(WINAPI*)(void*, void**);
@@ -5603,7 +5515,7 @@ bool ReadLocal(const void* address, T& value) {
 
 void* g_trayPreferenceVtable{};
 size_t g_trayPreferenceOffset{};
-std::set<uint64_t> g_verifiedTrayIds; // Taskbar owner thread.
+std::set<uint64_t> g_verifiedTrayIds;
 
 size_t TrayPreferenceOffset(std::span<const BYTE> code) {
     // NotificationAreaIcon2 saves the constructor's (id, registry-key) pair.
@@ -5673,8 +5585,6 @@ bool HostElementOffset(const BYTE (&code)[8], size_t& offset) {
 
 void* TaskBandInterface(void* object, void* expectedVtable) {
     if (!object) return nullptr;
-    // Bounded interface search from the existing mods, using checked reads so
-    // missing/recreated taskband data cannot cause an unchecked dereference.
     for (size_t i = 0; i < 20; ++i) {
         auto address = reinterpret_cast<uintptr_t>(object) + i * sizeof(void*);
         void* vtable{};
@@ -5718,8 +5628,6 @@ XamlRoot ExistingRoot(HWND taskbar) {
     return RootFromHost(host);
 }
 
-// ---- Cross-process flyout positioning -----------------------------------
-// Numeric HWND properties only: no pointers shared between Shell processes.
 constexpr wchar_t kTrayShift[] = L"Windhawk.UWPOS05.TrayShift";
 constexpr wchar_t kTrayDispatcher[] = L"Windhawk.UWPOS08.Dispatcher";
 constexpr wchar_t kPanelPosition[] = L"Windhawk.UWPOS05.PanelPosition";
@@ -5779,7 +5687,6 @@ bool IsPanel(HWND window) {
     return actionCenter;
 }
 
-// Require the observed full-height right-edge host, not every ActionCenter window.
 bool PlanPanel(RECT work, RECT requested, int shift, HANDLE previous, int& nativeX, int& targetX) {
     int64_t width = int64_t{requested.right} - requested.left;
     int64_t workWidth = int64_t{work.right} - work.left;
@@ -5816,13 +5723,12 @@ HWND PublishedTaskbar(HMONITOR monitor) {
 HANDLE QueryTrayShift(HWND taskbar) {
     if (!taskbar) return nullptr;
     HWND dispatcher = static_cast<HWND>(GetProp(taskbar, kTrayDispatcher));
-    if (!dispatcher) return GetProp(taskbar, kTrayShift); // Older/static publisher.
+    if (!dispatcher) return GetProp(taskbar, kTrayShift);
     DWORD barPid{}, dispatcherPid{};
     GetWindowThreadProcessId(taskbar, &barPid);
     GetWindowThreadProcessId(dispatcher, &dispatcherPid);
     if (!barPid || dispatcherPid != barPid || !ClassIs(dispatcher, kWindowClass)) return nullptr;
     DWORD_PTR result{};
-    // No pointers cross process boundaries. Fail native if the UI thread is busy.
     if (!SendMessageTimeout(dispatcher, kQueryTrayMessage, reinterpret_cast<WPARAM>(taskbar), 0,
                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &result)) return nullptr;
     return reinterpret_cast<HANDLE>(result);
@@ -5840,7 +5746,6 @@ void RestorePanel(HWND window) {
     DecodePosition(record, nativeX, appliedX);
     RECT rect{};
     bool owned = IsPanel(window) && GetWindowRect(window, &rect) && rect.left == appliedX;
-    // Remove first so a synchronous reentrant call cannot apply the offset again.
     RemoveProp(window, kPanelPosition);
     RemoveProp(window, kPanelTaskbar);
     if (owned) {
@@ -5873,7 +5778,6 @@ BOOL WINAPI PanelSetWindowPos(HWND window, HWND after, int x, int y, int cx, int
     if (g_stopping || g_panelBusy || (flags & (SWP_HIDEWINDOW | SWP_ASYNCWINDOWPOS)) ||
         !IsPanel(window))
         return original();
-    // Keep native coordinate units. Only consume physical pixels in a PM-aware call.
     if (GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) != DPI_AWARENESS_PER_MONITOR_AWARE)
         return original();
     RECT current{};
@@ -5931,7 +5835,6 @@ BOOL WINAPI PanelSetWindowPos(HWND window, HWND after, int x, int y, int cx, int
     Wh_Log(L"[UWPANEL] position hwnd=%p taskbar=%p nativeX=%d targetX=%d shift=%d flags=%x ok=%d verified=%d",
            window, taskbar, nativeX, targetX, DecodeShift(publication), flags, result, verified);
     if (!verified) {
-        // A failed call retains the preceding owned position when it still matches.
         int oldNative{}, oldApplied{};
         DecodePosition(previous, oldNative, oldApplied);
         if (previous && GetWindowRect(window, &readback) && readback.left == oldApplied) {
@@ -5945,7 +5848,6 @@ BOOL WINAPI PanelSetWindowPos(HWND window, HWND after, int x, int y, int cx, int
         RemoveProp(window, kPanelPending);
     }
     if (verified && (!GetProp(taskbar, kTrayShift) || g_stopping)) {
-        // Publication may be withdrawn while the native cross-process call runs.
         if (!GetProp(window, kPanelPosition)) {
             SetProp(window, kPanelTaskbar, taskbar);
             SetProp(window, kPanelPosition, record);
@@ -5992,7 +5894,6 @@ void CALLBACK PanelLocationEvent(HWINEVENTHOOK, DWORD event, HWND window,
 
 BOOL WINAPI PanelDestroyWindow(HWND window) {
     ActiveScope active;
-    // Property records belong to this HWND lifetime; never carry them to reuse.
     RemoveProp(window, kPanelPosition);
     RemoveProp(window, kPanelTaskbar);
     RemoveProp(window, kPanelPending);
@@ -6001,12 +5902,8 @@ BOOL WINAPI PanelDestroyWindow(HWND window) {
     return DestroyWindow_Original(window);
 }
 
-// ---- Dock geometry and the native-animation follower --------------------
 struct Placement { double buttonsX; double trayX; };
 
-// One measurement pass over the native layout, taken in Refresh and handed to
-// the dock, follower and liquid stages. Keeping it together stops them
-// disagreeing about geometry or re-reading it from the window mid-pass.
 struct Measurements {
     double host{};
     double origin{};
@@ -6015,11 +5912,11 @@ struct Measurements {
     double trayWidth{};
     double buttonsWidth{};
     double shift{};
-    double center{}; // The dock's mirror line in background DIP: right edge = 2 * center - left edge.
+    double center{};
     double backgroundOrigin{};
     double dockHeight{};
     DockInsets insets{};
-    DockInsets trayInsets{}; // insets with Smaller tray's drop on the far side.
+    DockInsets trayInsets{};
     bool atTop{};
     DockOutline outline{};
 
@@ -6027,30 +5924,18 @@ struct Measurements {
     double visibleDockHeight() const {
         return dockHeight - insets.top - insets.bottom;
     }
-    // Where a button's and a tray item's state plate sit: each band grown by its plate padding.
     DockInsets plateInsets() const { return GetButtonInsets(insets, dockHeight); }
     DockInsets trayPlateInsets() const { return GetButtonInsets(trayInsets, dockHeight, g_trayHighlightPadding); }
 };
 
-// The follower's expression terms over `geometry` (a Root's metrics) and `anchor` (Start's handout Visual).
-// Correction: half of Start's squeeze when native layout pins it left of its centred slot (BoundaryThreshold).
-// StripOrigin: the repeater's x = 0 in hull DIP once the buttons Translation is applied.
 std::wstring Correction() { return L"Max(0, (geometry.threshold - anchor.Offset.X) / 2)"; }
 std::wstring StripOrigin() { return L"geometry.dockOrigin + geometry.shift + " + Correction(); }
 
-// Where the button area's centre goes on the host, with `gap` from the last button to the tray content, the outline's.
 double ButtonsCenter(double host, double tray, DockStyle const& style, double gap = kGap) {
     return style.alignment == DockAlignment::Buttons ? host / 2 : (host - tray - gap) / 2;
 }
 
-// How the dock fits its host: the button area's centre, the gap to the tray content and the Bar distance that gives
-// it, and how far past the hull's right edge the tray's outer end runs square (NAN for its curve). Where the dock is
-// too wide, in this order: that end goes square as soon as the hull and its curve would run off the screen, and if the
-// tray content itself would, Separate's gap narrows down to its facing curves touching and then the buttons move
-// left. The outline at Bar distance sets the gap and how far the tray end curves out before the dock is placed, reading
-// only the band; Separate's at 0 is how far the gap may narrow. With the alignment, the one place where the dock goes
-// is decided.
-constexpr double kSquareSlack = 64; // Past the screen's side, so the square end stays off screen while buttons animate.
+constexpr double kSquareSlack = 64;
 struct DockFit { double buttonsCenter{}, gap{kGap}, barGap{kBarGap}, square = NAN; };
 DockFit FitDock(double host, double buttons, double tray, DockStyle const& style, double radius, double band,
                 DockContent const& content) {
@@ -6059,7 +5944,6 @@ DockFit FitDock(double host, double buttons, double tray, DockStyle const& style
     touching.barGap = 0;
     double touchingGap = style.layout == DockLayout::Separate
         ? MakeOutline(touching, tray, radius, band, false, content).gap : normal.gap;
-    // The tray content's right edge for a gap: Whole group's moves by half the gap, as the group centres.
     bool group = style.alignment == DockAlignment::Group;
     auto right = [&](double gap) { return ButtonsCenter(host, tray, style, gap) + buttons / 2 + gap + tray; };
     DockFit fit{ButtonsCenter(host, tray, style, normal.gap), normal.gap, style.barGap};
@@ -6072,8 +5956,6 @@ DockFit FitDock(double host, double buttons, double tray, DockStyle const& style
     return fit;
 }
 
-// The outline the dock draws where FitDock put it: the fitting one at its Bar distance, square where it said so. The
-// curve FitDock accepted is this outline's, so a curved fit stays on the host without a second look at its reach.
 DockOutline PlacedOutline(DockFit const& fit, DockStyle style, double tray, double radius, double band, bool atTop,
                           DockContent const& content) {
     style.barGap = fit.barGap;
@@ -6083,7 +5965,6 @@ DockOutline PlacedOutline(DockFit const& fit, DockStyle style, double tray, doub
 bool Plan(double host, double buttons, double tray, double nativeCenter,
           double nativeTrayLeft, double nativeStartDelta, Placement& result, DockFit const& fit) {
     double buttonsCenter = fit.buttonsCenter, gap = fit.gap;
-    // FitDock keeps the tray on the host, moving the buttons left if it must; they may still run off its left.
     if (!std::isfinite(host) || !std::isfinite(buttons) ||
         !std::isfinite(tray) || !std::isfinite(nativeCenter) ||
         !std::isfinite(nativeTrayLeft) || !std::isfinite(nativeStartDelta) ||
@@ -6113,13 +5994,9 @@ struct OwnedDock {
     Visual visual{nullptr};
     CompositionClip originalClip{nullptr};
     CompositionGeometricClip clip{nullptr};
-    bool fadeIn{}; // Set on the docks Save & apply rebuilds: the first PrepareDock fades the visual in, once.
-    // The hull: the visible band, animated off Start. The tray and the liquid sampler follow it.
+    bool fadeIn{};
     CompositionRoundedRectangleGeometry geometry{nullptr};
-    // The silhouette the clip, highlights, border line and shadow draw: the hull itself for
-    // Island, the hull carried past the screen edge for Edge, a path morphed off the hull for Separate.
     DrawnOutline outline;
-    // What Separate's morph keyframes encode, so an unchanged Refresh leaves the running morph alone.
     struct MorphKey {
         DockOutline outline;
         float top{}, bottom{}, center{}, host{};
@@ -6132,31 +6009,28 @@ struct OwnedDock {
     Media::Brush material{nullptr};
     Media::SolidColorBrush transparentStroke{nullptr};
     ShapeVisual highlights{nullptr};
-    ContainerVisual glassLayer{nullptr};  // Hosts the highlights and, under Glass and Frosted, the travelling plate.
+    ContainerVisual glassLayer{nullptr};
     Visual attachedVisual{nullptr};
-    // The travelling highlight under Glass and Frosted: the elevation fill and border as one shape, its edges sprung.
     struct HoverPlate {
         ShapeVisual visual{nullptr};
         CompositionRoundedRectangleGeometry geometry{nullptr};
-        CompositionPropertySet edges{nullptr};  // left, right, top, bottom in the dock background's DIP.
+        CompositionPropertySet edges{nullptr};
         CompositionColorBrush fill{nullptr};
         ElementTheme theme{};
-        float target[4]{};  // The edges' last targets.
+        float target[4]{};
         bool placed{}, shown{};
     } hoverPlate;
     std::shared_ptr<LiquidRenderer> liquid;
-    std::shared_ptr<GlassShadow> shadow;
     ElementTheme materialTheme{};
     bool materialBlocked{};
     ULONGLONG liquidRetryAt{};
     unsigned liquidFailures{};
+    RECT lastLiquidRect{};
 };
 struct NativePlateFill;
 struct PlateTemplateValues;
 struct ButtonStateObserver;
 
-// LayoutUpdated is shared by the XAML layout manager, even when this root did
-// not change. Pin the current XAML peers and native layout, not animation samples.
 struct RootLayoutSnapshot {
     struct Values {
         winrt::hstring name;
@@ -6222,7 +6096,7 @@ struct Root {
         Thickness appliedMargin{};
         double appliedHeight{};
         bool layoutOwned{};
-        ShapeVisual rim{nullptr};  // Our elevated highlight, a child visual of the plate.
+        ShapeVisual rim{nullptr};
         CompositionRoundedRectangleGeometry rimGeometry{nullptr};
         CompositionColorBrush rimFill{nullptr};
         ElementTheme rimTheme{};
@@ -6247,17 +6121,15 @@ struct Root {
     OwnedTranslation trayTranslation;
     OwnedDock dock;
     std::unique_ptr<GlassPointerBinding> glassPointer;
-    // The plate under the pointer, or the last one: the travelling highlight's target. `live` is whether a plate is
-    // hovered now; the plate stays so the highlight can rest in a gap and fade from where it was.
     struct Hover { Controls::Border plate{nullptr}; uintptr_t owner{}; bool tray{}, attention{}, pressed{}, live{}; } hover;
-    bool pointerOver{};  // The pointer is over the taskbar (DockPointerBinding), for the highlight's resting rule.
-    bool pointerOverCommitted{};  // What the last highlight commit saw, so a change of presence recommits.
+    bool pointerOver{};
+    bool pointerOverCommitted{};
     std::unique_ptr<DockPointerBinding> hoverPointer;
     bool blocked{};
-    unsigned refreshFailures{};  // Consecutive retryable failures.
+    unsigned refreshFailures{};
     bool fallbackReported{};
-    std::wstring layoutReject;  // Why the last layout notification needed the full refresh; the storm line prints it.
-    struct { ULONGLONG second{}; unsigned count{}; } refreshStorm;  // Notification-driven full refreshes this second.
+    std::wstring layoutReject;
+    struct { ULONGLONG second{}; unsigned count{}; } refreshStorm;
     HWND taskbar{};
     HANDLE publishedShift{};
     bool mappingReported{};
@@ -6273,7 +6145,6 @@ struct Root {
         std::shared_ptr<ButtonStateObserver> states{};
     };
     struct ForegroundState {
-        // Keep the peer alive until its owned foreground has been restored.
         Controls::TextBlock element{nullptr};
         uintptr_t identity{};
         winrt::Windows::Foundation::IInspectable original{nullptr};
@@ -6308,7 +6179,7 @@ struct Root {
     winrt::weak_ref<FrameworkElement> anchor;
     CompositionPropertySet metrics{nullptr};
     double nativeRightOverhang{NAN};
-    double lead{NAN}; // The layout-final hull left last handed to metrics.lead, in hull DIP.
+    double lead{NAN};
     double hostWidth{};
     Measurements measurements{};
     bool measurementsReady{};
@@ -6319,7 +6190,7 @@ struct Root {
 template <class T> void ReleaseVector(std::vector<T>& vector) { std::vector<T>().swap(vector); }
 // Globals marked no_destroy skip the CRT destructor, which at process exit
 // would release XAML and composition state after XAML has shut down.
-[[clang::no_destroy]] std::vector<Root> g_roots;  // Confined to the one observed taskbar UI thread.
+[[clang::no_destroy]] std::vector<Root> g_roots;
 
 void PostItemStateRefresh() {
     if (g_stopping || g_busy || g_itemStateRefreshPending || !g_dispatch) return;
@@ -6362,12 +6233,12 @@ void RequestItemStateRefresh(uintptr_t owner) {
     }
 }
 
-[[clang::no_destroy]] std::vector<Root::TrayIconState> g_trayIcons; // Includes realized overflow views.
+[[clang::no_destroy]] std::vector<Root::TrayIconState> g_trayIcons;
 struct LoadedTrayView {
     winrt::weak_ref<FrameworkElement> element;
     winrt::event_token sizeChanged{};
 };
-[[clang::no_destroy]] std::vector<LoadedTrayView> g_loadedTrayViews; // Owner thread only.
+[[clang::no_destroy]] std::vector<LoadedTrayView> g_loadedTrayViews;
 
 // WGC sessions can outlive DWM without reporting a D3D device removal. Track
 // compositor identity separately so cached frames never survive that boundary.
@@ -6436,14 +6307,10 @@ struct CompositorProcessCache {
 } g_compositorProcessCache;
 
 DWORD CompositorProcessId() {
-    // A WTS enumeration can take tens of milliseconds. UI and capture callers
-    // only read the cached identity; one owned worker refreshes it.
     return g_compositorProcessCache.Get();
 }
 
-// ---- Liquid glass: windowed capture and GPU refraction ------------------
 struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
-    // LensConstants::bodyMode. The shader compares the same numbers.
     enum class BodyMode { Taskbar = 0, Composed = 3, Native = 4, Acrylic = 6 };
     struct LensConstants {
         float imageSize[2]{};
@@ -6451,45 +6318,33 @@ struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
         float halfSize[2]{};
         float radius{};
         LiquidSettings optics;
-        // Clip bounds, tint, native corner radii, native bounds, and the
-        // remaining shape parameters are parallel arrays indexed by lensCount.
-        // Both rounded rectangles are retained because the visible plate is
-        // their intersection, not another rounded rectangle.
         float lensRects[kMaxButtonLenses][4]{};
         float lensTints[kMaxButtonLenses][4]{};
         float lensRadii[kMaxButtonLenses][4]{};
         float lensNativeRects[kMaxButtonLenses][4]{};
         float lensShapeParams[kMaxButtonLenses][4]{};
-        float lensFades[kMaxButtonLenses][4]{}; // x: 0 visible, 1 faded; remaining components reserved for cbuffer alignment.
+        float lensFades[kMaxButtonLenses][4]{};
         uint32_t lensCount{};
         float lensRefraction{};
         float alertTintOpacity{};
         float lensBlend{};
         uint32_t compositorClip{};
-        float bodyMode{}; // A BodyMode.
+        float bodyMode{};
         float clipPadding[2]{};
         float bodyMaterialTint[4]{};
-        float fluidPointer[4]{}; // Position and settled displacement, output pixels.
-        float glintClock[4]{}; // Time, pointer presence 0..1, animation allowed, reserved.
-        float border[4]{}; // r, g, b, a in 0..1.
-        float borderWidth[4]{}; // x: width in pixels, 0 = none; the rest keeps cbuffer alignment.
-        float outputOffset[4]{}; // x, y: output pixel to backdrop pixel; z: 1 draws the lenses alone, clear elsewhere.
-        // The taskbar dock's outline. x: 0 is the hull itself, 1 the union of the polygons; y: the polygon count;
-        // z: +1 when the screen edge is the hull's bottom, -1 at its top.
+        float border[4]{};
+        float borderWidth{};
+        float pointerState[3]{};
+        float outputOffset[4]{};
         float dockShape[4]{};
-        // Each polygon's corner count, then their corners in order. A corner is x: its offset in pixels from the hull
-        // edge z names (0 its left, 1 its right), y: its depth in pixels in from the hull's far side, w: its fillet's
-        // radius; its fillet's start (xy) and end (zw) are offsets from it.
         float dockPolygons[4]{};
         float dockCorners[kMaxDockCorners][4]{};
         float dockFillets[kMaxDockCorners][4]{};
     };
     static_assert(sizeof(LensConstants) % 16 == 0);
-    // Pins the cbuffer arithmetic the HLSL side relies on: a 224-byte header,
-    // six float4 arrays, eight trailing 16-byte registers, then the dock outline.
-    // Adding a member without accounting for it here would silently shift every lens the shader reads.
+    static_assert(offsetof(LensConstants, lensRects) == 128);
     static_assert(sizeof(LensConstants) ==
-                   224 + 6 * 16 * kMaxButtonLenses + 128 + 16 + 16 + 2 * 16 * kMaxDockCorners);
+                  128 + 6 * 16 * kMaxButtonLenses + 96 + 16 + 16 + 2 * 16 * kMaxDockCorners);
 
     struct CopyConstants {
         float offset[2]{};
@@ -6532,43 +6387,39 @@ struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
     static constexpr char kShader[] = R"(
 Texture2D<float4> backdrop : register(t0);
 Texture2D<float4> blurredBackdrop : register(t1);
+Texture2D<float4> dockMapA : register(t2);
+Texture2D<float4> dockMapB : register(t3);
 SamplerState linearClamp : register(s0);
 cbuffer Lens : register(b0) {
     float2 imageSize;
     float2 center;
     float2 halfSize;
     float radius;
-    float zRadius;
-    float refraction;
-    float chroma;
-    float edgeHighlight;
-    float specular;
-    float fresnel;
-    float opacity;
-    float brightness;
-    float blurAmount;
-    float model;
     float surfaceProfile;
     float bezelWidth;
     float glassThickness;
     float refractiveIndex;
-    float magnification;
-    float distortion;
-    float saturation;
-    float glassTint;
-    float lighting;
+    float refraction;
+    float aberration;
+    float blurAmount;
+    float sharpRimBlur;
+    float bodySaturation;
+    float bodyBrightness;
+    float bodyTint;
+    float bodyTintR;
+    float bodyTintG;
+    float bodyTintB;
+    float bodyTintMode;
     float lightAngle;
     float rimOpacity;
     float rimSaturation;
-    float shadowOpacity;
-    float shadowBlur;
-    float shadowOffset;
-    float rimRefraction, rimWidth, bevelSharpness, cornerBoost;
-    float rippleStrength, rippleWavelength, edgeWidth, edgeSoftness;
-    float frostEdge, coupledChroma, dyeRed, dyeGreen;
-    float dyeBlue, dyeStrength, fluidStrength, fluidRadius;
-    float fluidViscosity, glintMode, glintStrength, glintSpeed;
-    float glintSize, boundaryFade, extraPadding0, extraPadding1;
+    float rimBounce;
+    float fresnel;
+    float dpiScale;
+    float opticsPadding0;
+    float opticsPadding1;
+    float opticsPadding2;
+    float opticsPadding3;
     float4 lensRects[BUTTON_LENS_CAP];
     float4 lensTints[BUTTON_LENS_CAP];
     float4 lensRadii[BUTTON_LENS_CAP];
@@ -6583,10 +6434,9 @@ cbuffer Lens : register(b0) {
     float bodyMode;
     float2 clipPadding;
     float4 bodyMaterialTint;
-    float4 fluidPointer;
-    float4 glintClock;
     float4 border;
-    float4 borderWidth;
+    float borderWidth;
+    float3 pointerState;
     float4 outputOffset;
     float4 dockShape;
     float4 dockPolygons;
@@ -6614,10 +6464,18 @@ float4 copyPs(VertexOutput input) : SV_Target {
         copyOffset + input.uv * copyScale, 0);
 }
 float4 boxBlurPs(VertexOutput input) : SV_Target {
-    float4 color = 0;
-    for (int offset = -blurRadius; offset <= blurRadius; ++offset)
-        color += backdrop.SampleLevel(
-            linearClamp, input.uv + blurStep * offset, 0);
+    float4 color = backdrop.SampleLevel(linearClamp, input.uv, 0);
+    int i = 1;
+    [loop] for (; i + 1 <= blurRadius; i += 2) {
+        float2 offset = blurStep * (i + 0.5);
+        color += 2.0 * backdrop.SampleLevel(linearClamp, input.uv + offset, 0);
+        color += 2.0 * backdrop.SampleLevel(linearClamp, input.uv - offset, 0);
+    }
+    if (i <= blurRadius) {
+        float2 offset = blurStep * i;
+        color += backdrop.SampleLevel(linearClamp, input.uv + offset, 0);
+        color += backdrop.SampleLevel(linearClamp, input.uv - offset, 0);
+    }
     return color / (2 * blurRadius + 1);
 }
 float roundedDistanceFor(float2 p, float2 size, float cornerRadius) {
@@ -6628,9 +6486,7 @@ float continuousDistanceFor(float2 p, float2 size, float cornerRadius) {
     float r = min(cornerRadius, min(size.x, size.y));
     float2 q = abs(p) - size + r;
     float2 v = max(q, 0);
-    float norm = pow(dot(v * v, v * v), 0.25);
-    // Fourth-power corners meet straight edges with zero curvature. Normalize
-    // the implicit field's gradient to keep coverage/bevel distances in pixels.
+    float norm = sqrt(sqrt(dot(v * v, v * v)));
     float2 n = v / max(norm, 0.0001);
     return (norm + min(max(q.x, q.y), 0) - r) /
             max(length(n * n * n), 0.59460356);
@@ -6639,8 +6495,6 @@ float continuousCoverage(float2 p, float2 size, float r) {
     float distance = continuousDistanceFor(p, size, r);
     if (distance <= -1) return 1;
     if (distance >= 1) return 0;
-    // Integrate the silhouette over the device pixel only at its boundary.
-    // This retains partial coverage on diagonals without blurring the surface.
     float coverage = 0;
     [unroll] for (uint aaY = 0; aaY < 4; ++aaY)
         [unroll] for (uint aaX = 0; aaX < 4; ++aaX)
@@ -6669,22 +6523,15 @@ float roundedDistance(float2 p) {
     if (bodyMode != 0) return continuousDistanceFor(p, halfSize, radius);
     return roundedDistanceFor(p, halfSize, radius);
 }
-// q's distance to the arc of radius r about the origin between the unit directions a and b, under a half turn apart.
 float arcDistance(float2 q, float r, float2 a, float2 b) {
     float turn = a.x * b.y - a.y * b.x;
     bool within = (a.x * q.y - a.y * q.x) * turn >= 0 && (q.x * b.y - q.y * b.x) * turn >= 0;
     return within ? abs(length(q) - r) : min(length(q - a * r), length(q - b * r));
 }
 float softMin(float a, float b, float softness) { return -softMax(-a, -b, softness); }
-// Whether the ray from q along +x crosses the edge e0-e1: the even-odd test, which puts a point on an edge inside when
-// the region lies to its right. The polygon and each fillet's triangle use it, so a point on a shared edge is in both
-// or in neither.
 bool crossesRight(float2 e0, float2 e1, float2 q) {
     return (e0.y > q.y) != (e1.y > q.y) && q.x < e0.x + (q.y - e0.y) * (e1.x - e0.x) / (e1.y - e0.y);
 }
-// The outline's rounded polygons in output pixels, along the hull and in depth from its far side. The
-// exact signed distance: the nearest straight run or fillet arc, inside by the sharp polygon's crossing number,
-// which is wrong only between a fillet and its corner: inside the triangle of its ends and corner, off its disc.
 float dockOutlineDistance(float2 pixel, bool optical) {
     float2 hullX = float2(center.x - halfSize.x, center.x + halfSize.x);
     float2 q = float2(pixel.x, dockShape.z * (pixel.y - center.y) + halfSize.y);
@@ -6692,11 +6539,11 @@ float dockOutlineDistance(float2 pixel, bool optical) {
     uint first = 0;
     for (uint polygon = 0; polygon < uint(dockShape.y); ++polygon) {
         uint end = first + uint(dockPolygons[polygon]);
-        // A box softens by an eighth of its height, at most half its corner radius and at least 2 pixels, as a
-        // button's opticalDistanceFor does.
-        float shallow = 1e10, deep = -1e10;
-        for (uint k = first; k < end; ++k) { shallow = min(shallow, dockCorners[k].y); deep = max(deep, dockCorners[k].y); }
-        float softness = max(2, min(radius * 0.5, (deep - shallow) * 0.125));
+        float shallow = 1e10, deep = -1e10, softness = 2;
+        if (optical) {
+            for (uint k = first; k < end; ++k) { shallow = min(shallow, dockCorners[k].y); deep = max(deep, dockCorners[k].y); }
+            softness = max(2, min(radius * 0.5, (deep - shallow) * 0.125));
+        }
         float4 last = dockCorners[end - 1];
         float2 previous = float2(lerp(hullX.x, hullX.y, last.z) + last.x, last.y), runStart = previous + dockFillets[end - 1].zw;
         float nearest = 1e10, across = 1e10, along = 1e10, exact = 1e10;
@@ -6707,22 +6554,19 @@ float dockOutlineDistance(float2 pixel, bool optical) {
             float2 run = a - runStart, w = q - runStart;
             float wall = length(w - run * saturate(dot(w, run) / max(dot(run, run), 1e-12)));
             nearest = min(nearest, wall);
-            // The box's own walls soften: the runs along its shallow and deep sides and the ones across it. A step's
-            // or a flare's run and every fillet stay exact.
-            bool side = abs(a.y - shallow) < 0.01 || abs(a.y - deep) < 0.01;
-            // A wall across the box reaches the screen edge; a step's run stops at the drop.
-            if (abs(run.x) < abs(run.y) && max(v.y, previous.y) > 2 * halfSize.y - 0.01) across = softMin(across, wall, 2 * softness);
-            else if (side && abs(run.y) < 0.01) along = softMin(along, wall, 2 * softness);
-            else exact = min(exact, wall);
+            if (optical) {
+                bool side = abs(a.y - shallow) < 0.01 || abs(a.y - deep) < 0.01;
+                if (abs(run.x) < abs(run.y) && max(v.y, previous.y) > 2 * halfSize.y - 0.01) across = softMin(across, wall, 2 * softness);
+                else if (side && abs(run.y) < 0.01) along = softMin(along, wall, 2 * softness);
+                else exact = min(exact, wall);
+            }
             if (crossesRight(previous, v, q)) inside = !inside;
             float r = corner.w;
             if (r > 0) {
-                // The centre is on the corner's bisector, through the midpoint of the fillet's ends.
                 float2 c = v + (fillet.xy + fillet.zw) / 2 * (1 + r * r / dot(fillet.xy, fillet.xy));
                 float arc = arcDistance(q - c, r, (a - c) / r, (b - c) / r);
                 nearest = min(nearest, arc);
-                exact = min(exact, arc);
-                // The rounded shape is the sharp one with each fillet's triangle swapped outside its disc.
+                if (optical) exact = min(exact, arc);
                 bool inTriangle = crossesRight(v, a, q) != crossesRight(a, b, q);
                 if (crossesRight(b, v, q)) inTriangle = !inTriangle;
                 if (inTriangle && length(q - c) > r) inside = !inside;
@@ -6730,15 +6574,115 @@ float dockOutlineDistance(float2 pixel, bool optical) {
             previous = v;
             runStart = b;
         }
-        // Within the corner radius of the boundary the optics read the exact distance; deeper, the softened one,
-        // never shallower than that radius, as opticalDistanceFor does.
         float depth = optical && nearest > radius ? max(min(softMin(along, across, softness), exact), radius) : nearest;
         distance = min(distance, inside ? -depth : nearest);
         first = end;
     }
     return distance;
 }
-// Only the taskbar dock and its preview have an outline; the editor window keeps its own.
+bool dockFlare(float4 corner, float4 fillet) {
+    return corner.w > 0 && corner.y > 2 * halfSize.y - 0.01 && fillet.x * fillet.w > fillet.y * fillet.z;
+}
+// Separate Body SDF for Edge arc flares: replaces each screen-edge concave flare with its end wall
+// extended straight past the edge so refraction stays along the bar without folding at capture bounds,
+// while leaving dockOutlineDistance bit-identical for all non-flare shapes and specular rims.
+float dockBodyDistance(float2 pixel, int owner, out bool differs, out int hit) {
+    float2 hullX = float2(center.x - halfSize.x, center.x + halfSize.x);
+    float2 q = float2(pixel.x, dockShape.z * (pixel.y - center.y) + halfSize.y);
+    float distance = 1e10, outline = 1e10, screenEdge = 2 * halfSize.y - 0.01;
+    hit = 0;
+    uint first = 0;
+    for (uint polygon = 0; polygon < uint(dockShape.y); ++polygon) {
+        uint end = first + uint(dockPolygons[polygon]);
+        if (owner < 0 || int(polygon) == owner) {
+            float shallow = 1e10, deep = -1e10;
+            for (uint k = first; k < end; ++k) { shallow = min(shallow, dockCorners[k].y); deep = max(deep, dockCorners[k].y); }
+            float softness = max(2, min(radius * 0.5, (deep - shallow) * 0.125));
+            float4 last = dockCorners[end - 1], lastFillet = dockFillets[end - 1];
+            float2 previous = float2(lerp(hullX.x, hullX.y, last.z) + last.x, last.y), runStart = previous + lastFillet.zw;
+            bool previousFlare = dockFlare(last, lastFillet);
+            float nearest = 1e10, across = 1e10, along = 1e10, exact = 1e10, dropped = 1e10, ray = 1e10, deepRun = 1e10;
+            bool inside = false, toggled = false, beyondWall = false;
+            for (uint i = first; i < end; ++i) {
+                float4 corner = dockCorners[i], fillet = dockFillets[i];
+                float2 v = float2(lerp(hullX.x, hullX.y, corner.z) + corner.x, corner.y), a = v + fillet.xy, b = v + fillet.zw;
+                float2 run = a - runStart, w = q - runStart;
+                float wall = length(w - run * saturate(dot(w, run) / max(dot(run, run), 1e-12)));
+                bool side = abs(a.y - shallow) < 0.01 || abs(a.y - deep) < 0.01, flare = dockFlare(corner, fillet);
+                bool pastEdge = min(v.y, previous.y) > screenEdge, outward = pastEdge && !(side && abs(run.y) < 0.01);
+                if (outward) dropped = min(dropped, wall);
+                else if (pastEdge) deepRun = min(deepRun, wall);
+                else nearest = min(nearest, wall);
+                if (abs(run.x) < abs(run.y) && max(v.y, previous.y) > 2 * halfSize.y - 0.01) across = softMin(across, wall, 2 * softness);
+                else if (side && abs(run.y) < 0.01) along = softMin(along, wall, 2 * softness);
+                else if (!outward) exact = min(exact, wall);
+                if (crossesRight(previous, v, q)) {
+                    if (outward) toggled = !toggled;
+                    else inside = !inside;
+                }
+                if (flare && previous.y <= screenEdge || previousFlare && v.y <= screenEdge) {
+                    float2 direction = v - previous, from = q - (flare ? a : runStart);
+                    float t = dot(from, direction) / max(dot(direction, direction), 1e-12);
+                    ray = min(ray, length(from - direction * (flare ? max(t, 0) : min(t, 0))));
+                    beyondWall = beyondWall || direction.x * from.y < direction.y * from.x;
+                    if (flare ? crossesRight(v, 2 * v - previous, q) : crossesRight(2 * previous - v, previous, q)) {
+                        inside = !inside;
+                        toggled = !toggled;
+                    }
+                }
+                float r = corner.w;
+                if (r > 0) {
+                    float2 c = v + (fillet.xy + fillet.zw) / 2 * (1 + r * r / dot(fillet.xy, fillet.xy));
+                    float arc = arcDistance(q - c, r, (a - c) / r, (b - c) / r);
+                    if (flare) dropped = min(dropped, arc);
+                    else {
+                        nearest = min(nearest, arc);
+                        exact = min(exact, arc);
+                    }
+                    bool inTriangle = crossesRight(v, a, q) != crossesRight(a, b, q);
+                    if (crossesRight(b, v, q)) inTriangle = !inTriangle;
+                    if (inTriangle && length(q - c) > r) {
+                        if (flare) toggled = !toggled;
+                        else inside = !inside;
+                    }
+                }
+                previous = v;
+                runStart = b;
+                previousFlare = flare;
+            }
+            float soft = softMin(along, across, softness), outlineNearest = min(min(nearest, deepRun), dropped);
+            float bodyNearest = min(beyondWall ? nearest : min(nearest, deepRun), ray);
+            float outlineDepth = outlineNearest > radius ? max(min(soft, min(exact, dropped)), radius) : outlineNearest;
+            float bodyDepth = bodyNearest > radius ? max(min(soft, min(exact, ray)), radius) : bodyNearest;
+            float polyOutline = inside != toggled ? -outlineDepth : outlineNearest;
+            float polyBody = inside ? -bodyDepth : bodyNearest;
+            if (polyOutline < outline) {
+                outline = polyOutline;
+                distance = polyBody;
+                hit = int(polygon);
+            }
+        }
+        first = end;
+    }
+    differs = distance != outline;
+    return distance;
+}
+bool nearFlare(float2 pixel, float depth, float margin) {
+    float2 hullX = float2(center.x - halfSize.x, center.x + halfSize.x);
+    float2 q = float2(pixel.x, dockShape.z * (pixel.y - center.y) + halfSize.y);
+    uint count = 0;
+    for (uint polygon = 0; polygon < uint(dockShape.y); ++polygon) count += uint(dockPolygons[polygon]);
+    bool near = false;
+    for (uint i = 0; i < count; ++i) {
+        float4 corner = dockCorners[i], fillet = dockFillets[i];
+        float2 v = float2(lerp(hullX.x, hullX.y, corner.z) + corner.x, corner.y);
+        if (dockFlare(corner, fillet) && length(q - v) < length(float2(depth, length(fillet.xy))) + margin) {
+            near = true;
+            break;
+        }
+    }
+    return near;
+}
 float dockDistance(float2 pixel) {
     if (bodyMode != 0 || dockShape.x == 0) return roundedDistance(pixel - center);
     return dockOutlineDistance(pixel, false);
@@ -6758,9 +6702,6 @@ float opticalDistanceForCorners(float2 p, float2 size, float4 radii) {
     return opticalDistanceFor(
         p, size, min(cornerRadius, min(size.x, size.y)));
 }
-// Signed-distance approximation for an axis-aligned rounded rectangle whose
-// corners may be elliptical. Its zero contour is exact; the radial conversion
-// keeps distances in pixels so antialiasing and bevel depth remain stable.
 float ellipticalDistanceForCorners(float2 p, float2 size, float4 radiiX,
                                    float4 radiiY) {
     float2 cornerRadius = min(float2(cornerValue(p, radiiX),
@@ -6774,12 +6715,27 @@ float ellipticalDistanceForCorners(float2 p, float2 size, float4 radiiX,
     }
     return length(max(outer, 0)) + min(max(outer.x, outer.y), 0);
 }
+float2 fluidWarp(float2 p, float2 halfExt, float2 vel) {
+    float rawSpeed = length(vel);
+    float speed = min(rawSpeed, 1.0);
+    if (speed <= 0.001) return p;
+    float2 dir = vel / max(rawSpeed, 1e-4);
+    float2 perp = float2(-dir.y, dir.x);
+    float along = dot(p, dir);
+    float across = dot(p, perp);
+    float halfAlong = abs(dir.x) * halfExt.x + abs(dir.y) * halfExt.y;
+    float u = clamp(along / max(halfAlong, 1.0), -1.0, 1.0);
+    float alongScale = 1.0 + 0.14 * speed;
+    float acrossScale = 1.0 - speed * (0.10 - 0.07 * u);
+    return dir * (along / alongScale) + perp * (across / acrossScale);
+}
 float intersectedDistance(float2 pixel, float4 nativeRect,
                           float4 nativeRadiiX, float nativeYOverX,
-                          float4 clipRect, float2 clipRadius, bool continuous) {
+                          float4 clipRect, float2 clipRadius, bool continuous,
+                          float2 fluidVel) {
     float distance;
-    if (nativeYOverX < 0) { // The hover lens: its clip united with the pointer blob, nativeRect = (x, y, radius, goo).
-        if (clipRect.z <= 0 || clipRect.w <= 0) distance = 1e6; // Nothing to draw (the blob alone with animation effects off).
+    if (nativeYOverX < 0) {
+        if (clipRect.z <= 0 || clipRect.w <= 0) distance = 1e6;
         else {
             float4 hoverRadiiX = clipRadius.x;
             float4 hoverRadiiY = clipRadius.y;
@@ -6787,103 +6743,102 @@ float intersectedDistance(float2 pixel, float4 nativeRect,
             if (nativeRect.z <= 0) distance = d;
             else {
                 float blob = length(pixel - nativeRect.xy) - nativeRect.z;
-                float k = max(nativeRect.w, 0.5); // The gooey threshold: a neck forms where the shapes come within k pixels.
+                float k = max(nativeRect.w, 0.5);
                 float h = saturate(0.5 + 0.5 * (blob - d) / k);
-                distance = lerp(blob, d, h) - k * h * (1 - h); // Polynomial smooth minimum.
+                distance = lerp(blob, d, h) - k * h * (1 - h);
             }
         }
     } else {
+        float2 localNative = pixel - nativeRect.xy;
+        bool hasFluid = dot(fluidVel, fluidVel) > 1e-6;
+        if (hasFluid) localNative = fluidWarp(localNative, nativeRect.zw, fluidVel);
         float nativeDistance = continuous ? continuousDistanceFor(
-            pixel - nativeRect.xy, nativeRect.zw, cornerValue(pixel - nativeRect.xy, nativeRadiiX)) :
+            localNative, nativeRect.zw, cornerValue(localNative, nativeRadiiX)) :
             ellipticalDistanceForCorners(
-            pixel - nativeRect.xy, nativeRect.zw, nativeRadiiX,
+            localNative, nativeRect.zw, nativeRadiiX,
             nativeRadiiX * nativeYOverX);
-        float4 clipRadiiX = clipRadius.x;
-        float4 clipRadiiY = clipRadius.y;
-        float clipDistance = ellipticalDistanceForCorners(
-            pixel - clipRect.xy, clipRect.zw, clipRadiiX, clipRadiiY);
-        // Intersection SDF: the furthest outside (or least inside) constituent wins.
-        distance = max(nativeDistance, clipDistance);
+        if (hasFluid && all(abs(clipRect - nativeRect) < 0.5)) {
+            distance = nativeDistance;
+        } else {
+            float4 clipRadiiX = clipRadius.x;
+            float4 clipRadiiY = clipRadius.y;
+            float clipDistance = ellipticalDistanceForCorners(
+                pixel - clipRect.xy, clipRect.zw, clipRadiiX, clipRadiiY);
+            distance = max(nativeDistance, clipDistance);
+        }
     }
     return distance;
 }
-float bevelHeightFor(float inside, float depthRadius) {
-    if (surfaceProfile < 0.5) {
-        if (inside <= 0) return 0;
-        if (inside >= depthRadius) return depthRadius;
-        return sqrt(inside * (2 * depthRadius - inside));
+void surfaceProfileAt(float x, float profile, out float height, out float slope) {
+    if (x >= 1) {
+        height = profile >= 2.5 ? 1.1 : 1.0;
+        slope = 0;
+        return;
     }
-    float x = saturate(inside / max(depthRadius, 0.5));
-    float circle = sqrt(saturate(1 - (1 - x) * (1 - x)));
-    if (surfaceProfile < 1.5)
-        return depthRadius * pow(saturate(1 - pow(1 - x, 4)), 0.25);
-    if (surfaceProfile < 2.5) return depthRadius * (1 - circle);
+    x = max(x, 0);
+    float u = 1 - x;
+    if (profile < 0.5) {
+        height = sqrt(saturate(1 - u * u));
+        slope = u / max(height, 0.01);
+        return;
+    }
+    if (profile < 1.5) {
+        float u2 = u * u;
+        height = sqrt(sqrt(saturate(1 - u2 * u2)));
+        slope = (u * u2) / max(height * height * height, 0.01);
+        return;
+    }
+    if (profile < 2.5) {
+        float c = sqrt(saturate(1 - u * u));
+        height = 1 - c;
+        slope = -u / max(c, 0.01);
+        return;
+    }
+    float v = 1 - 2 * x;
+    float v2 = v * v;
+    float convex = sqrt(sqrt(saturate(1 - v2 * v2)));
+    float dConvex = (2 * v * v2) / max(convex * convex * convex, 0.01);
+    float c = sqrt(saturate(1 - u * u));
+    float concave = 1 - c + 0.1;
+    float dConcave = -u / max(c, 0.01);
     float blend = x * x * x * (x * (x * 6 - 15) + 10);
-    return depthRadius * lerp(circle, 1 - circle, blend);
+    float dBlend = 30 * x * x * u * u;
+    height = lerp(convex, concave, blend);
+    slope = lerp(dConvex, dConcave, blend) + (concave - convex) * dBlend;
 }
-float3 blurredColor(float2 pixel) {
-    return blurredBackdrop.SampleLevel(linearClamp, pixel / imageSize, 0).rgb;
+float surfaceSlope(float x, float profile) {
+    float height, slope;
+    surfaceProfileAt(x, profile, height, slope);
+    return slope;
 }
-// One glass surface. The dock and every button are the same material at different
-// scales, so they share this and differ only in the gains handed in.
 struct Glass {
     float distance;
     float inside;
-    float3 normal;
-    float depth;
+    float2 outNormal;
     float2 shift;
-    float edge;
+    float fresnel;
+    float bezelEdge;
 };
-float edgeEnvelope(float inside, float2 halfExtent, float automaticWidth) {
-    float width = edgeWidth > 0 ? edgeWidth : min(halfExtent.x, halfExtent.y) * automaticWidth;
-    return pow(smoothstep(max(width, 0.5), 0, inside), 1 / max(edgeSoftness, 0.1));
+float fresnelTerm(float nz) {
+    float t = saturate(1 - abs(nz));
+    float t2 = t * t;
+    return t2 * t2;
 }
-void glassRefraction(inout Glass g, float2 gradient, float height, float bevel,
-                     float2 p, float2 halfExtent, float amount,
-                     float shiftGain, float radialGain) {
-    g.normal = normalize(float3(-gradient, 1));
-    if (model > 0.5 && model < 1.5) {
-        // Snell's law at one air/glass interface; intersect the refracted ray
-        // with the plane below the base thickness and curved bezel.
-        float3 ray = refract(float3(0, 0, -1), g.normal,
-                             1 / max(refractiveIndex, 1));
-        g.shift = ray.xy * ((glassThickness + height) / max(-ray.z, 0.05)) * amount;
-    } else if (model > 2.5) {
-        // Artistic models adapted from dashersw/liquid-glass-js and liquidGL.
-        // Work in output pixels, so capture size cannot change their strength.
-        float inside = max(0, g.inside);
-        float width = max(bezelWidth, 0.5);
-        float2 radial = p / max(halfExtent, 1);
-        float2 direction = length(g.normal.xy) > 0.0001 ?
-            normalize(g.normal.xy) : radial / max(length(radial), 0.0001);
-        float edge = saturate(1 - smoothstep(0, width, inside));
-        float intensity = model < 3.5 ?
-            exp(-inside * 3 / width) + rimRefraction * exp(-inside / max(rimWidth, 0.5)) :
-            edge + rimRefraction * pow(edge, bevelSharpness);
-        float centreFade = smoothstep(0, 0.4, length(radial));
-        g.shift = direction * width * amount * intensity * centreFade;
-    } else if (model > 1.5) {
-        g.shift = -p * amount * g.depth * 0.35;
-    } else {
-        float refractivePower = 1 - 1 / 1.5;
-        float normalizedThickness = height / max(bevel, 0.5);
-        g.shift = gradient * refractivePower * (2 + normalizedThickness * 0.5) *
-                  amount * shiftGain;
-        g.shift += -p / max(halfExtent, 1) * amount * radialGain * g.depth;
-    }
-    if (cornerBoost > 0 || rippleStrength > 0) {
-        float normalLength = length(g.normal.xy);
-        float2 direction = g.normal.xy / max(normalLength, 0.0001);
-        float edge = exp(-max(0, g.inside) / max(bezelWidth, 0.5));
-        float corners = abs(direction.x * direction.y) * 2;
-        g.shift += direction * cornerBoost * corners * amount * bezelWidth * edge;
-        g.shift += float2(-direction.y, direction.x) * sin(g.inside * 6.2831853 / max(rippleWavelength, 1)) *
-                   rippleStrength * amount * min(bezelWidth, 12) * edge;
-    }
-    g.shift += -p * (1 - 1 / (1 + magnification)) * g.depth;
+float2 snellShift(float2 gradOptical, float opticalInside, float bezel, float amount, float profile, out float normalZ) {
+    float x = saturate(opticalInside / max(bezel, 0.5));
+    float h, slope;
+    surfaceProfileAt(x, profile, h, slope);
+    float height = h * bezel;
+    float3 normal = normalize(float3(gradOptical * slope, 1));
+    normalZ = normal.z;
+    float3 ray = refract(float3(0, 0, -1), normal, 1 / max(refractiveIndex, 1));
+    return ray.xy * ((glassThickness + height) / max(-ray.z, 0.05)) * amount;
 }
-// The dock surface's field. With an outline, only the field changes: depth, radial terms and the
-// lighting's top bias keep the hull's visible band.
+float2 safeNormalize(float2 v) {
+    float len = length(v);
+    return len > 1e-5 ? v / len : float2(0, 0);
+}
+// Single return avoids FXC warning X4000.
 float glassField(float2 p, float2 halfExtent, float4 radii, bool optical) {
     float field;
     if (bodyMode == 0 && dockShape.x != 0) field = dockOutlineDistance(p + center, optical);
@@ -6891,201 +6846,232 @@ float glassField(float2 p, float2 halfExtent, float4 radii, bool optical) {
                            roundedDistanceForCorners(p, halfExtent, radii);
     return field;
 }
-Glass glassAt(float2 p, float2 halfExtent, float4 radii, float depthRadius,
-              float refractionAmount, float shiftGain, float radialGain,
-              float edgeGain) {
+float2 glassFieldGrad(float2 p, float2 halfExtent, float4 radii, bool optical, float step) {
+    return float2(
+        glassField(p + float2(step, 0), halfExtent, radii, optical) -
+        glassField(p - float2(step, 0), halfExtent, radii, optical),
+        glassField(p + float2(0, step), halfExtent, radii, optical) -
+        glassField(p - float2(0, step), halfExtent, radii, optical)) / (2 * step);
+}
+Glass glassAt(float2 p, float2 halfExtent, float4 radii, float refractionAmount, float knownDistance) {
     Glass g = (Glass)0;
-    g.distance = glassField(p, halfExtent, radii, false);
+    g.distance = knownDistance;
     g.inside = -g.distance;
-    float e = 2;
-    float opticalInside = -glassField(p, halfExtent, radii, true);
-    float lensZ = min(model > 0.5 && model < 1.5 ? bezelWidth : depthRadius,
-                      min(halfExtent.x, halfExtent.y));
-    float hCenter = bevelHeightFor(opticalInside, lensZ);
-    float right = glassField(p + float2(e, 0), halfExtent, radii, true), left = glassField(p - float2(e, 0), halfExtent, radii, true);
-    float down = glassField(p + float2(0, e), halfExtent, radii, true), up = glassField(p - float2(0, e), halfExtent, radii, true);
-    float2 gradient = float2(bevelHeightFor(-right, lensZ) - bevelHeightFor(-left, lensZ),
-                             bevelHeightFor(-down, lensZ) - bevelHeightFor(-up, lensZ)) / (2 * e);
-    // The refraction takes the chain rule, the profile's slope at the pixel's own depth times the field's gradient:
-    // taps that cross a curved outline sideways would make it jump from pixel to pixel. The lighting and the colour
-    // fringe keep the taps'.
-    float2 depthGradient = -float2(right - left, down - up) / (2 * e) *
-        (bevelHeightFor(opticalInside + e, lensZ) - bevelHeightFor(opticalInside - e, lensZ)) / (2 * e);
-    g.depth = smoothstep(0, max(lensZ, 0.5), opticalInside);
-    glassRefraction(g, depthGradient, hCenter, lensZ, p, halfExtent,
-                    refractionAmount, shiftGain, radialGain);
-    g.normal = normalize(float3(-gradient, 1));
-    g.edge = edgeEnvelope(g.inside, halfExtent, edgeGain);
+    float bezel = min(bezelWidth, min(halfExtent.x, halfExtent.y));
+    float activeBezel = max(bezel, 0.5);
+    g.bezelEdge = smoothstep(activeBezel, 0, max(g.inside, 0));
+    float rimSpan = 2.0 * max(dpiScale, 1.0);
+    bool needRim = g.inside > 0 && g.inside < rimSpan;
+    float2 exactGrad = 0;
+    if (needRim) {
+        exactGrad = glassFieldGrad(p, halfExtent, radii, false, 0.5);
+        g.outNormal = safeNormalize(exactGrad);
+    }
+    if (refractionAmount > 1e-4) {
+        bool polygonDock = bodyMode == 0 && dockShape.x != 0;
+        bool exactMatchesOptical = polygonDock && g.inside < radius - 1.5;
+        float opticalInside = exactMatchesOptical ? g.inside : -glassField(p, halfExtent, radii, true);
+        if (opticalInside < activeBezel) {
+            float2 opticalGrad = (needRim && exactMatchesOptical)
+                ? exactGrad
+                : glassFieldGrad(p, halfExtent, radii, true, 1.0);
+            if (polygonDock) {
+                if (nearFlare(p + center, activeBezel + 2 + 0.75 * max(2, radius * 0.5), 2)) {
+                    int owner = 0;
+                    bool differs = false;
+                    if (dockShape.y > 1.5) dockBodyDistance(p + center, -1, differs, owner);
+                    float2 bodySlope = 0;
+                    [loop] for (uint tap = 0; tap < 4; ++tap) {
+                        float2 axis = tap < 2 ? float2(tap == 0 ? 1 : -1, 0) : float2(0, tap == 2 ? 1 : -1);
+                        bool parts;
+                        int hit;
+                        bodySlope += axis * dockBodyDistance(p + center + axis, owner, parts, hit);
+                        differs = differs || parts;
+                    }
+                    if (differs && any(bodySlope != 0))
+                        opticalGrad = safeNormalize(bodySlope) * length(opticalGrad);
+                }
+            }
+            float nz;
+            g.shift = snellShift(opticalGrad, opticalInside, bezel, refractionAmount, surfaceProfile, nz);
+            g.fresnel = fresnelTerm(nz);
+        }
+    } else if (fresnel > 1e-4 && g.inside > 0 && g.inside < activeBezel) {
+        float slope = surfaceSlope(saturate(g.inside / activeBezel), surfaceProfile);
+        g.fresnel = fresnelTerm(rsqrt(1 + slope * slope));
+    }
     return g;
 }
-// A button surface is the intersection of the native Border and the inset clip
-// installed by PrepareStatePlate. Coverage and every normal sample use the same
-// two shapes in output-pixel coordinates.
+Glass glassAt(float2 p, float2 halfExtent, float4 radii, float refractionAmount) {
+    Glass g = glassAt(p, halfExtent, radii, refractionAmount, glassField(p, halfExtent, radii, false));
+    if (g.inside <= 0 || g.inside >= 2.0 * max(dpiScale, 1.0))
+        g.outNormal = safeNormalize(glassFieldGrad(p, halfExtent, radii, false, 0.5));
+    return g;
+}
 Glass glassAtIntersection(float2 pixel, float4 nativeRect,
                           float4 nativeRadiiX, float nativeYOverX,
                           float4 clipRect, float2 clipRadius,
-                          float depthRadius, float refractionAmount,
-                          float shiftGain, float radialGain, float edgeGain, bool continuous) {
+                          float refractionAmount, bool continuous,
+                          float profile, float bezelCap,
+                          float knownDistance, float2 fluidVel) {
     Glass g = (Glass)0;
-    g.distance = intersectedDistance(pixel, nativeRect, nativeRadiiX,
-                                     nativeYOverX, clipRect, clipRadius, continuous);
+    g.distance = knownDistance;
     g.inside = -g.distance;
-    float e = 2;
-    // Coverage and all finite-difference samples use this same intersected
-    // field, so smoothing cannot move the max() seam or invent inset coverage.
-    float opticalInside = g.inside;
-    float lensZ = min(model > 0.5 && model < 1.5 ? bezelWidth : depthRadius,
-                      min(clipRect.z, clipRect.w));
-    float hCenter = bevelHeightFor(opticalInside, lensZ);
-    float2 gradient = float2(
-        bevelHeightFor(-intersectedDistance(pixel + float2(e, 0), nativeRect,
-            nativeRadiiX, nativeYOverX, clipRect, clipRadius, continuous), lensZ) -
-        bevelHeightFor(-intersectedDistance(pixel - float2(e, 0), nativeRect,
-            nativeRadiiX, nativeYOverX, clipRect, clipRadius, continuous), lensZ),
-        bevelHeightFor(-intersectedDistance(pixel + float2(0, e), nativeRect,
-            nativeRadiiX, nativeYOverX, clipRect, clipRadius, continuous), lensZ) -
-        bevelHeightFor(-intersectedDistance(pixel - float2(0, e), nativeRect,
-            nativeRadiiX, nativeYOverX, clipRect, clipRadius, continuous), lensZ)) /
-        (2 * e);
-    g.depth = smoothstep(0, max(lensZ, 0.5), opticalInside);
-    float2 p = pixel - clipRect.xy;
-    glassRefraction(g, gradient, hCenter, lensZ, p, clipRect.zw,
-                    refractionAmount, shiftGain, radialGain);
-    g.edge = edgeEnvelope(g.inside, clipRect.zw, edgeGain);
+    float bezel = min(bezelWidth, min(clipRect.z, clipRect.w) * bezelCap);
+    float activeBezel = max(bezel, 0.5);
+    g.bezelEdge = smoothstep(activeBezel, 0, max(g.inside, 0));
+    float rimSpan = 2.0 * max(dpiScale, 1.0);
+    bool needRim = g.inside > 0 && g.inside < rimSpan;
+    bool needRefract = refractionAmount > 1e-4 && g.inside < activeBezel;
+    if (needRim || needRefract) {
+        float e = 0.5;
+        float2 grad = float2(
+            intersectedDistance(pixel + float2(e, 0), nativeRect, nativeRadiiX,
+                nativeYOverX, clipRect, clipRadius, continuous, fluidVel) -
+            intersectedDistance(pixel - float2(e, 0), nativeRect, nativeRadiiX,
+                nativeYOverX, clipRect, clipRadius, continuous, fluidVel),
+            intersectedDistance(pixel + float2(0, e), nativeRect, nativeRadiiX,
+                nativeYOverX, clipRect, clipRadius, continuous, fluidVel) -
+            intersectedDistance(pixel - float2(0, e), nativeRect, nativeRadiiX,
+                nativeYOverX, clipRect, clipRadius, continuous, fluidVel)) / (2 * e);
+        if (needRim) g.outNormal = safeNormalize(grad);
+        if (needRefract) {
+            float nz;
+            g.shift = snellShift(grad, g.inside, bezel, refractionAmount, profile, nz);
+            g.fresnel = fresnelTerm(nz);
+        }
+    }
+    if (!needRefract && fresnel > 1e-4 && g.inside > 0 && g.inside < activeBezel) {
+        float slope = surfaceSlope(saturate(g.inside / activeBezel), profile);
+        g.fresnel = fresnelTerm(rsqrt(1 + slope * slope));
+    }
     return g;
 }
-// Refracted, chromatically split and optionally blurred backdrop for one surface.
-float glassNoise(float2 p) {
-    return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
-}
 float2 boundedSample(float2 original, float2 candidate) {
-    if (boundaryFade <= 0) return candidate;
-    // A shift that outruns the capture stops on its own ray at the capture's edge. Near the rim the shift is twice the
-    // capture's height, so falling back onto the pixel instead cut the refraction off in a hard seam wherever the ray
-    // turned toward the edge (an Edge arc end's wall turning into its flare). An axis the shift doesn't move along
-    // never stops it, so a wall through the capture's first row keeps its sideways shift.
+    float fade = max(2 * dpiScale, 0.5);
     float2 shift = candidate - original;
-    float2 room = shift != 0 ? max(shift > 0 ? imageSize - original : original, 0) / max(abs(shift), 1e-6) : 1;
-    return original + shift * min(1, min(room.x, room.y));
+    float2 edge = clamp(candidate, 0, imageSize);
+    float2 width = min(abs(edge - original), fade + abs(shift.yx));
+    return lerp(edge, original, smoothstep(0, max(width, 0.5), abs(candidate - edge)));
 }
-// How much of the pixel's own colour replaces a sample whose ray runs past the capture's edge head-on: there it still
-// fades back onto the pixel, as the far rim has always shown. A colour blend, so no sample sweeps across the capture.
 float boundaryHome(float2 original, float2 candidate) {
+    float fade = max(2 * dpiScale, 0.5);
     float2 shift = candidate - original;
     float2 outside = max(0.5 - candidate, candidate - (imageSize - 0.5));
-    // Per axis, so the weight stays continuous past a capture corner, where the axis the ray leaves by switches.
-    float2 axes = smoothstep(0.7, 0.95, abs(shift) / max(length(shift), 1e-6)) *
-                  smoothstep(0, max(boundaryFade, 0.5), outside);
-    return boundaryFade <= 0 ? 0 : max(axes.x, axes.y);
+    float2 room = max(shift > 0 ? imageSize - original : original, 0.5);
+    float2 axes = (1 - smoothstep(0.5, 1, (fade + abs(shift.yx)) / room)) *
+                  smoothstep(0, fade, outside);
+    return max(axes.x, axes.y);
 }
-float3 sharpColor(float2 original, float2 candidate) {
-    float4 value = backdrop.SampleLevel(linearClamp, candidate / imageSize, 0);
-    return value.a < 0.1 ? backdrop.SampleLevel(linearClamp, original / imageSize, 0).rgb : value.rgb;
+float3 sampleTexture(Texture2D<float4> source, float2 original, float2 candidate) {
+    float4 value = source.SampleLevel(linearClamp, candidate / imageSize, 0);
+    return value.a < 0.1 ? source.SampleLevel(linearClamp, original / imageSize, 0).rgb : value.rgb;
 }
-float3 refractedBackdrop(float2 pixel, Glass g, float2 localPoint, float2 halfExtent) {
-    float chromaPixels = chroma * 36 * (g.edge * 0.7 + 0.3);
-    float2 chromaShift = g.normal.xy * chromaPixels;
-    if (coupledChroma > 0.5) chromaShift = -g.shift * chroma;
-    float2 samplePixel = pixel + g.shift;
-    if (glintClock.z > 0.5 && fluidStrength > 0) {
-        float extent = min(halfExtent.x, halfExtent.y) * 2;
-        float reach = max(1, extent * fluidRadius);
-        float influence = 1 - smoothstep(0, reach, length(pixel - fluidPointer.xy));
-        float displacementLength = max(0.001, length(fluidPointer.zw));
-        samplePixel -= fluidPointer.zw * min(1, extent * 0.12 * fluidStrength / displacementLength) * influence;
-    }
-    float2 noise = localPoint * 0.08;
-    if (distortion > 0.001)
-        samplePixel += (float2(glassNoise(noise), glassNoise(noise + 37)) - 0.5) *
-                       distortion * 4;
-    float2 greenPixel = boundedSample(pixel, samplePixel);
-    float2 redPixel = boundedSample(pixel, samplePixel + chromaShift);
-    float2 bluePixel = boundedSample(pixel, samplePixel - chromaShift);
-    float3 sharp = sharpColor(pixel, greenPixel);
-    if (chroma > 0.001) {
-        sharp.r = sharpColor(pixel, redPixel).r;
-        sharp.b = sharpColor(pixel, bluePixel).b;
-    }
-    if (blurAmount > 0.001) {
-        float3 blurred = float3(
-            blurredColor(redPixel).r,
-            blurredColor(greenPixel).g,
-            blurredColor(bluePixel).b);
-        sharp = lerp(sharp, blurred, 1 - g.edge * frostEdge);
-    }
-    float home = boundaryHome(pixel, samplePixel);
-    float3 homes = chroma > 0.001 ? float3(boundaryHome(pixel, samplePixel + chromaShift), home,
-                                           boundaryHome(pixel, samplePixel - chromaShift)) : home;
-    if (any(homes > 0)) {
-        float3 own = backdrop.SampleLevel(linearClamp, pixel / imageSize, 0).rgb;
-        if (blurAmount > 0.001) own = lerp(own, blurredColor(pixel), 1 - g.edge * frostEdge);
-        sharp = lerp(sharp, own, homes);
-    }
-    return sharp;
+// Single returns avoid FXC warning X4000.
+float3 sampleBackdrop(float2 original, float2 candidate, float blurMix) {
+    float3 result;
+    if (blurAmount <= 0.001 || blurMix <= 0.001) result = sampleTexture(backdrop, original, candidate);
+    else if (blurMix >= 0.999) result = sampleTexture(blurredBackdrop, original, candidate);
+    else result = lerp(sampleTexture(backdrop, original, candidate),
+                       sampleTexture(blurredBackdrop, original, candidate), blurMix);
+    return result;
 }
-float directionalRim(Glass g) {
-    return pow(saturate(dot(g.normal.xy, float2(cos(lightAngle), sin(lightAngle)))), 2);
-}
-float3 glassFinish(float3 color, Glass g) {
-    // Keep all glass neutral unless its Brightness control is changed.
-    color *= 1 + brightness;
-    float luminance = dot(color, float3(0.299, 0.587, 0.114));
-    color = lerp(luminance, color, 1 + saturation);
-    color = lerp(color, color * float3(0.92, 0.95, 1.05), glassTint);
-    color *= lerp(float3(1, 1, 1), float3(dyeRed, dyeGreen, dyeBlue), dyeStrength);
-    if (lighting > 1.5) {
-        float3 saturated = lerp(dot(color, float3(0.299, 0.587, 0.114)),
-                                color, rimSaturation);
-        color = lerp(color, saturated, directionalRim(g) * rimOpacity);
-    }
-    return max(color, 0);
-}
-// Specular, fresnel, rim and inner stroke for one surface.
-float3 glassLighting(Glass g, float2 pixel, float2 p, float2 halfExtent, out float fresnelAmount) {
-    fresnelAmount = pow(1 - abs(g.normal.z), 4) * fresnel;
-    float3 view = float3(0, 0, 1);
-    float highlight = pow(saturate(dot(g.normal,
-        normalize(normalize(float3(0.4, 0.7, 1)) + view))), 90);
-    highlight += pow(saturate(dot(g.normal,
-        normalize(normalize(float3(-0.3, -0.5, 1)) + view))), 50) * 0.3;
-    if (lighting > 0.5 && lighting < 1.5) {
-        highlight += pow(saturate(dot(g.normal, normalize(float3(0.1, 0.3, 1)))), 6) * 0.1;
-        // The reference's fourth light, (0, 0.9, 0.4) at power 120, is left out: it drew a thin line along a rim facing down.
-    }
-    highlight = lighting > 1.5 ? directionalRim(g) * rimOpacity : highlight * specular;
-    highlight *= g.edge;
-    if (glintClock.z > 0.5 && glintMode > 0.5) {
-        float2 light = fluidPointer.xy - (pixel - p);
-        float active = glintClock.y;
-        if (glintMode < 1.5) {
-            float t = glintClock.x;
-            light = float2(cos(t * 0.7), sin(t * 0.9)) * halfExtent;
-            active = 1;
+float4 controlTrackColor(float2 pt, uint index) {
+    float4 result = 0;
+    if (index < min(lensCount, BUTTON_LENS_CAP) && lensShapeParams[index].w > 5.5) {
+        float4 rect = lensNativeRects[index];
+        float r = min(lensRadii[index].x, min(rect.z, rect.w));
+        float d = roundedDistanceFor(pt - rect.xy, rect.zw, r);
+        float mask = 1 - smoothstep(-0.75, 0.75, d);
+        if (mask > 0) {
+            float4 tint = lensTints[index];
+            if (lensShapeParams[index].w < 6.5) {
+                result = float4(tint.rgb, tint.a * mask);
+            } else {
+                float3 baseRgb = float3(137, 137, 143) / 255.0;
+                float baseA = 0.4;
+                float frac = saturate(lensFades[index].y);
+                bool rtl = lensFades[index].z > 0.5;
+                float fillX = rtl ? lerp(rect.x + rect.z, rect.x - rect.z, frac)
+                                  : lerp(rect.x - rect.z, rect.x + rect.z, frac);
+                float filled = rtl ? smoothstep(fillX - 0.75, fillX + 0.75, pt.x)
+                                   : 1 - smoothstep(fillX - 0.75, fillX + 0.75, pt.x);
+                float fillA = tint.a * filled;
+                float outA = fillA + baseA * (1 - fillA);
+                float3 outRgb = outA > 1e-4 ? (tint.rgb * fillA + baseRgb * baseA * (1 - fillA)) / outA : baseRgb;
+                result = float4(outRgb, outA * mask);
+            }
         }
-        float reach = max(1, min(halfExtent.x, halfExtent.y) * 2 * glintSize);
-        float envelope = g.edge;
-        if (glintMode > 1.5) { // Follow pointer: a flat disc over the whole surface, the rim twice as bright, reaching three times the edge glint.
-            reach *= 3;
-            envelope = lerp(0.5, 1, g.edge);
-        }
-        highlight += (1 - smoothstep(0, reach, length(p - light))) * glintStrength * envelope * active;
     }
-    float innerStroke = smoothstep(-2.5, -1.5, g.distance) *
-                        (1 - smoothstep(-1, 0, g.distance));
-    float topBias = 0.5 + 0.5 * (-p.y / halfExtent.y);
-    innerStroke *= 0.4 + 0.6 * topBias;
-    float rim = g.edge * edgeHighlight * 0.22;
-    float innerGlow = smoothstep(5, 0, g.inside) * edgeHighlight * 0.15;
-    float environment = (g.normal.y * 0.5 + 0.5) * fresnelAmount * 0.08;
-    return highlight + rim + innerGlow +
-           innerStroke * edgeHighlight * 0.55 + environment;
+    return result;
 }
-float4 shadePixel(float2 pixel) {
-    // The surface stays in screen coordinates. Only the native clip moves;
-    // resizing a sprite would stretch a crop from the final destination.
+float3 sampleRefracted(float2 pixel, float2 shift, float blurMix, uint trackIndex) {
+    float2 candidate = pixel + shift;
+    float2 samplePixel = boundedSample(pixel, candidate);
+    float3 color = sampleBackdrop(pixel, samplePixel, blurMix);
+    float home = boundaryHome(pixel, candidate);
+    if (home > 0) {
+        float3 own = sampleBackdrop(pixel, pixel, blurMix);
+        color = lerp(color, own, home);
+    }
+    if (trackIndex < BUTTON_LENS_CAP) {
+        float4 track = controlTrackColor(samplePixel, trackIndex);
+        if (track.a > 0) color = lerp(color, track.rgb, track.a);
+    }
+    return color;
+}
+// Single return avoids FXC warning X4000.
+float3 refractedBackdrop(float2 pixel, Glass g, float blurMix, uint trackIndex) {
+    float effectiveBlur = blurMix * (1 - g.bezelEdge * sharpRimBlur);
+    float spread = aberration * 0.30;
+    float3 color;
+    if (spread <= 0.001 || dot(g.shift, g.shift) <= 1e-4) {
+        color = sampleRefracted(pixel, g.shift, effectiveBlur, trackIndex);
+    } else {
+        float3 r = sampleRefracted(pixel, g.shift * (1 - spread), effectiveBlur, trackIndex);
+        float3 gc = sampleRefracted(pixel, g.shift, effectiveBlur, trackIndex);
+        float3 b = sampleRefracted(pixel, g.shift * (1 + spread), effectiveBlur, trackIndex);
+        color = float3(r.r, gc.g, b.b);
+    }
+    return color;
+}
+float3 applyBodyGrade(float3 color, float saturation, float brightness, float tint, float3 tintColor) {
+    if (abs(saturation - 1.0) > 0.001) {
+        float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        color = saturate(lerp(luma, color, saturation));
+    }
+    if (abs(brightness - 1.0) > 0.001)
+        color = saturate(color * brightness);
+    if (tint > 0.001) {
+        float tintLuma = dot(tintColor, float3(0.2126, 0.7152, 0.0722));
+        float tintChroma = max(tintColor.r, max(tintColor.g, tintColor.b)) -
+                           min(tintColor.r, min(tintColor.g, tintColor.b));
+        float dyeWeight = saturate(max(1.0 - tintLuma, tintChroma)) * 0.80;
+        color = lerp(color, lerp(tintColor, color * tintColor, dyeWeight), tint);
+    }
+    return color;
+}
+float3 applySpecular(float3 color, Glass g, float opacity, float saturation, float fresnelStrength) {
+    if (fresnelStrength > 0.001 && g.fresnel > 0.001)
+        color = lerp(color, 1.0, saturate(g.fresnel * fresnelStrength * 0.35));
+    float t = g.inside / max(dpiScale, 1.0);
+    float rim = sqrt(saturate(1 - (1 - t) * (1 - t)));
+    if (rim <= 0) return color;
+    float2 lightDir = (opticsPadding1 != 0 || opticsPadding2 != 0)
+        ? float2(opticsPadding1, opticsPadding2)
+        : float2(cos(lightAngle), sin(lightAngle));
+    float d = -dot(float2(g.outNormal.x, -g.outNormal.y), lightDir);
+    float alignment = max(0, d) + max(0, -d) * rimBounce;
+    float s = alignment * rim;
+    float specAlpha = s * s;
+    float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+    float3 saturated = saturate(lerp(luma, color, saturation));
+    color = lerp(color, saturated, specAlpha);
+    color = lerp(color, float3(s, s, s), saturate(specAlpha * opacity));
+    return color;
+}
+float4 shadePixel(float2 pixel, float distance) {
     float2 p = pixel - center;
-    float distance = dockDistance(pixel);
-    // A lenses-only layer draws plates beyond the window too: they can scroll into view before its next frame.
     bool lensesOnly = outputOffset.z > 0.5;
     // Runtime already has the compositor's animated rounded clip. Sampled
     // shader bounds can reach the layout target before native motion starts;
@@ -7095,47 +7081,109 @@ float4 shadePixel(float2 pixel) {
     float4 original = backdrop.SampleLevel(linearClamp, pixel / imageSize, 0);
     if (original.a <= 0.001 && !lensesOnly) return 0;
 
-    // Each button is a glass surface over the shared dock. Buttons do not overlap,
-    // so the first hit wins and the cheap distance rejects every other lens. The
-    // dock remains beneath the lens so sampled button geometry can't expose the
-    // raw backdrop during native motion.
     float coverage = 0;
     float3 buttonColor = 0;
     float panelBorder = 0;
-    for (uint i = 0; i < min(lensCount, BUTTON_LENS_CAP); ++i) {
+    float shadowAlpha = 0;
+    bool trackHit = false;
+    [loop] for (uint i = 0; i < min(lensCount, BUTTON_LENS_CAP); ++i) {
         float nativeOpacity = 1 - saturate(lensFades[i].x);
         if (nativeOpacity <= 0) continue;
         float4 clipRect = lensRects[i];
         float4 nativeRect = lensNativeRects[i];
         float4 shapeParams = lensShapeParams[i];
-        float distance = intersectedDistance(
+        float kind = shapeParams.w;
+        if (kind > 5.5) {
+            float2 td = abs(pixel - nativeRect.xy) - nativeRect.zw;
+            if (td.x > 1.0 || td.y > 1.0) continue;
+            float4 track = controlTrackColor(pixel, i);
+            if (track.a <= 0) continue;
+            buttonColor = track.rgb;
+            coverage = track.a * nativeOpacity;
+            trackHit = true;
+            break;
+        }
+        float2 fluidVel = (kind > 1.5 && kind < 3.5) ? lensFades[i].zw : 0;
+        bool hasFluid = dot(fluidVel, fluidVel) > 1e-6;
+        if (kind >= 2.5) {
+            float pad = 12.0 * dpiScale + 1.5;
+            float2 bd = abs(pixel - nativeRect.xy) - nativeRect.zw;
+            if (bd.x > pad || bd.y > pad) continue;
+        } else if (shapeParams.x >= 0) {
+            float pad = hasFluid ? max(nativeRect.z, nativeRect.w) * 0.18 + 2.0 : 1.5;
+            float2 cd = abs(pixel - clipRect.xy) - clipRect.zw;
+            if (cd.x > pad || cd.y > pad) continue;
+        }
+        float itemDistance = intersectedDistance(
             pixel, nativeRect, lensRadii[i], shapeParams.x,
-            clipRect, shapeParams.yz, shapeParams.w == 1);
-        if (distance > (shapeParams.w == 1 ? 1 : 0.5)) continue;
+            clipRect, shapeParams.yz, kind == 1, fluidVel);
+        if (kind >= 2.5 && kind <= 5.5 && itemDistance < 10 * dpiScale) {
+            float2 sp = pixel - nativeRect.xy - float2(0, dpiScale);
+            if (hasFluid) sp = fluidWarp(sp, nativeRect.zw, fluidVel);
+            float sr = min(lensRadii[i].x, min(nativeRect.z, nativeRect.w));
+            float sd = roundedDistanceFor(sp, nativeRect.zw, sr);
+            float sa = (1 - smoothstep(-1, 2 * dpiScale, sd)) * (kind > 4.5 ? 0.08 : 0.10) * nativeOpacity;
+            shadowAlpha = max(shadowAlpha, sa);
+        }
+        if (itemDistance > (kind == 1 ? 1 : 0.5)) continue;
+        float press = saturate(lensFades[i].y);
+        float ctrlProfile = kind == 3 ? 3 : (kind == 4 || kind == 5) ? 1 : surfaceProfile;
+        float ctrlBezelCap = kind == 4 ? 0.85 : 1.0;
+        float ctrlRefraction = (kind == 3 || kind == 4) ? lensRefraction * lerp(0.4, 0.9, press)
+                             : kind == 5 ? lensRefraction * 0.7
+                             : lensRefraction;
+        float ctrlBlur = kind == 4 ? 0.0 : kind == 3 ? 0.12 : 1.0;
+        float ctrlRimOpacity = kind == 3 ? min(rimOpacity * 1.25, 1.0)
+                             : kind == 5 ? rimOpacity * 0.5
+                             : rimOpacity;
+        float ctrlRimSat = kind == 3 ? rimSaturation * 1.5
+                         : kind == 4 ? rimSaturation * 1.75
+                         : rimSaturation;
         Glass item = glassAtIntersection(
             pixel, nativeRect, lensRadii[i], shapeParams.x,
-            clipRect, shapeParams.yz, zRadius * 0.65,
-            lensRefraction, 18, 3, 0.45, shapeParams.w == 1);
+            clipRect, shapeParams.yz, ctrlRefraction, kind == 1, ctrlProfile, ctrlBezelCap, itemDistance, fluidVel);
         float itemMask = 1 - smoothstep(-1.5, 0.5, item.distance);
-        if (shapeParams.w == 1) {
+        if (kind == 1) {
             float2 panelPoint = pixel - nativeRect.xy;
             itemMask = continuousCoverage(panelPoint, nativeRect.zw, cornerValue(panelPoint, lensRadii[i]));
             float2 clipCoverage = saturate(clipRect.zw - abs(pixel - clipRect.xy) + .5);
             itemMask *= clipCoverage.x * clipCoverage.y;
-            if (borderWidth.x > 0)
-                panelBorder = itemMask * border.a * smoothstep(-borderWidth.x - 0.5, -borderWidth.x + 0.5,
+            if (borderWidth > 0)
+                panelBorder = itemMask * border.a * smoothstep(-borderWidth - 0.5, -borderWidth + 0.5,
                     continuousDistanceFor(panelPoint, nativeRect.zw, cornerValue(panelPoint, lensRadii[i])));
         }
         if (itemMask <= 0) continue;
-        buttonColor = refractedBackdrop(pixel, item, pixel - clipRect.xy, clipRect.zw);
-        buttonColor = glassFinish(buttonColor, item);
+        uint trackIndex = (kind == 3 || kind == 4) ? (i + 1) : BUTTON_LENS_CAP;
+        buttonColor = refractedBackdrop(pixel, item, ctrlBlur, trackIndex);
+        buttonColor = applyBodyGrade(buttonColor, bodySaturation, bodyBrightness,
+                                     kind < 1.5 ? bodyTint : 0.0, float3(bodyTintR, bodyTintG, bodyTintB));
+        float ctrlFresnel = kind == 5 ? fresnel * 0.5 : fresnel;
+        buttonColor = applySpecular(buttonColor, item, ctrlRimOpacity, ctrlRimSat, ctrlFresnel);
+        if ((kind == 3 || kind == 4) && press > 0) {
+            float rimBand = 1 - smoothstep(0, max(nativeRect.w * 0.7, 1), item.inside);
+            float vy = (pixel.y - nativeRect.y) / max(nativeRect.w, 1);
+            buttonColor = lerp(buttonColor, 0, saturate(-vy) * rimBand * 0.09 * press);
+            buttonColor = lerp(buttonColor, 1, saturate(vy) * rimBand * 0.09 * press);
+        }
+        if (pointerState.z > 0.001 && kind >= 1.5 && kind <= 5.5) {
+            float2 ptrOut = max(abs(pointerState.xy - nativeRect.xy) - nativeRect.zw, 0.0);
+            float nearPad = max(dpiScale * 14.0, min(nativeRect.z, nativeRect.w) * 0.65);
+            float proximity = 1.0 - smoothstep(0.0, nearPad, length(ptrOut));
+            if (proximity > 0.001) {
+                float shimmerRadius = max(max(nativeRect.z, nativeRect.w) * 1.15, 36.0 * dpiScale);
+                float dist = length(pixel - pointerState.xy) / shimmerRadius;
+                float glow = exp(-dist * dist * 2.4);
+                float rimCatch = 1.0 + item.bezelEdge * 0.85;
+                float baseAmt = kind > 4.5 ? 0.09 : (kind > 2.5 ? 0.10 : 0.12);
+                float pressAmt = kind > 4.5 ? 0.15 : (kind > 2.5 ? 0.20 : 0.24);
+                float shimmer = saturate(glow * rimCatch * lerp(baseAmt, pressAmt, press) * proximity * pointerState.z);
+                buttonColor = lerp(buttonColor, 1.0, shimmer);
+            }
+        }
         buttonColor = lerp(buttonColor, lensTints[i].rgb,
                            alertTintOpacity * lensTints[i].a);
-        float itemFresnel;
-        float2 itemPoint = pixel - clipRect.xy;
-        buttonColor += glassLighting(item, pixel, itemPoint, clipRect.zw, itemFresnel);
-        buttonColor = lerp(buttonColor, 1, itemFresnel * 0.2);
-        if (shapeParams.x < 0) { // The elevation border is the hover lens's rim: one DIP inside, fading top to bottom.
+        if (kind == 1 && shadowAlpha > 0) buttonColor *= 1 - shadowAlpha;
+        if (shapeParams.x < 0) {
             float px = max(lensFades[i].w, 1);
             float band = smoothstep(-1.5 * px, -0.5 * px, item.distance) * (1 - smoothstep(-0.5, 0.5, item.distance));
             float t = saturate((pixel.y - (clipRect.y - clipRect.w)) / max(2 * clipRect.w, 1));
@@ -7144,50 +7192,57 @@ float4 shadePixel(float2 pixel) {
                                dark ? ELEVATION_DARK_BOTTOM : ELEVATION_LIGHT_BOTTOM, t) / 255.0;
             buttonColor = lerp(buttonColor, dark ? 1 : 0, band * alpha);
         }
-        coverage = itemMask * (shapeParams.w == 2 ? 1 : lensBlend) * nativeOpacity;
+        coverage = itemMask * (kind >= 2 ? 1 : lensBlend) * nativeOpacity;
         break;
     }
-    if (lensesOnly) return float4(buttonColor, 1) * coverage * opacity;
+    if (lensesOnly) {
+        if (trackHit) {
+            float outA = shadowAlpha + coverage * (1 - shadowAlpha);
+            return float4(buttonColor * coverage * (1 - shadowAlpha), outA);
+        }
+        float outA = coverage + shadowAlpha * (1 - coverage);
+        return float4(buttonColor * coverage, outA);
+    }
 
-    // Biconvex pill profile adapted from ybouane/liquidglass (MIT):
-    // https://github.com/ybouane/liquidglass. The curved height field creates
-    // the reference's raised glass distortion across the whole surface. These are
-    // the dock's gains; radius is already clamped to min(halfSize), so four equal
-    // corners here match the single-radius distance functions this replaced.
     float3 color = buttonColor;
     if (coverage < 0.999) {
         float3 dockColor = original.rgb;
         if (bodyMode < 2.5) {
-            Glass dock = glassAt(p, halfSize, float4(radius, radius, radius, radius),
-                                 zRadius, refraction, 30, 4, 0.35);
-            dockColor = refractedBackdrop(pixel, dock, p, halfSize);
-            dockColor = glassFinish(dockColor, dock);
-            float fresnelAmount;
-            dockColor += glassLighting(dock, pixel, p, halfSize, fresnelAmount);
-            dockColor = lerp(dockColor, 1, fresnelAmount * 0.2);
+            float4 dockRadii = float4(radius, radius, radius, radius);
+            float dockDist = bodyMode == 0 ? distance : glassField(p, halfSize, dockRadii, false);
+            Glass dock = glassAt(p, halfSize, dockRadii, refraction, dockDist);
+            dockColor = refractedBackdrop(pixel, dock, 1.0, BUTTON_LENS_CAP);
+            dockColor = applyBodyGrade(dockColor, bodySaturation, bodyBrightness, bodyTint,
+                                       float3(bodyTintR, bodyTintG, bodyTintB));
+            dockColor = applySpecular(dockColor, dock, rimOpacity, rimSaturation, fresnel);
         }
         color = lerp(dockColor, buttonColor, coverage);
     }
     color = lerp(color, border.rgb, panelBorder);
 
-    // Clip the finished UI once; keep its intermediate body opaque so edge
-    // antialiasing isn't multiplied when panels are composed over it.
     float mask = bodyMode == 3 ? continuousCoverage(p, halfSize, radius) :
         !compositorClip && bodyMode == 0 ? 1 - smoothstep(-1.5, 0.5, distance) : 1;
-    float alpha = mask * opacity * original.a;
+    float alpha = mask * original.a;
     float4 result = float4(color * alpha, alpha);
-    if (borderWidth.x > 0 && (bodyMode == 0 || bodyMode == 3)) {
-        float band = border.a * smoothstep(-borderWidth.x - 0.5, -borderWidth.x + 0.5, distance);
+    if (borderWidth > 0 && (bodyMode == 0 || bodyMode == 3)) {
+        float band = border.a * smoothstep(-borderWidth - 0.5, -borderWidth + 0.5, distance);
         result = lerp(result, float4(border.rgb, 1) * mask, band);
     }
     return result;
 }
+float4 shadePixel(float2 pixel) { return shadePixel(pixel, dockDistance(pixel)); }
+float4 dither8(float4 color, float2 pos) {
+    if (color.a <= 0.0001) return color;
+    float d = (frac(52.9829189 * frac(dot(floor(pos), float2(0.06711056, 0.00583715)))) - 0.5) * (0.99 / 255.0);
+    if (max(color.r, max(color.g, color.b)) <= 0.0001 && color.a < 0.999)
+        color.a = saturate(color.a + d);
+    else
+        color.rgb = clamp(color.rgb + d * color.a, 0.0, color.a);
+    return color;
+}
 float4 ps(VertexOutput input) : SV_Target {
     float2 pixel = input.position.xy + outputOffset.xy;
     float distance = dockDistance(pixel);
-    // Refraction and lighting can vary faster than a pixel around the rim.
-    // Filter that narrow band without adding a second runtime silhouette mask:
-    // the compositor still owns the dock's animated clip.
     bool filterRim = bodyMode == 0 && distance >= -8 && distance <= 1;
     float weight = smoothstep(-8, -6, distance);
     uint samples = filterRim ? (distance < -6 ? 5 : 4) : 1;
@@ -7196,14 +7251,115 @@ float4 ps(VertexOutput input) : SV_Target {
         bool middle = samples == 1 || i == 4;
         float2 offset = middle ? 0 : float2(i & 1, i >> 1) * .5 - .25;
         float contribution = samples == 1 ? 1 : middle ? 1 - weight : weight * .25;
-        color += saturate(shadePixel(pixel + offset)) * contribution;
+        float sampleDist = middle ? distance : dockDistance(pixel + offset);
+        color += saturate(shadePixel(pixel + offset, sampleDist)) * contribution;
     }
-    return color;
+    return abs(bodyMode - 4.0) < 0.5 ? color : dither8(color, input.position.xy);
+}
+struct BakeOutput {
+    float4 mapA : SV_Target0;
+    float4 mapB : SV_Target1;
+};
+BakeOutput bakeDockPs(VertexOutput input) {
+    float2 pixel = input.position.xy + outputOffset.xy;
+    float distance = dockDistance(pixel);
+    bool filterRim = distance >= -8 && distance <= 1;
+    float weight = smoothstep(-8, -6, distance);
+    uint samples = filterRim ? (distance < -6 ? 5 : 4) : 1;
+    float2 shiftSum = 0;
+    float bezelSum = 0, fresSum = 0, specAlphaSum = 0, specSSum = 0;
+    float maskSum = 0, bandSum = 0, activeWeight = 0;
+    float4 dockRadii = float4(radius, radius, radius, radius);
+    float2 lightDir = (opticsPadding1 != 0 || opticsPadding2 != 0)
+        ? float2(opticsPadding1, opticsPadding2)
+        : float2(cos(lightAngle), sin(lightAngle));
+    float invDpi = 1.0 / max(dpiScale, 1.0);
+    [loop] for (uint i = 0; i < samples; ++i) {
+        bool middle = samples == 1 || i == 4;
+        float2 offset = middle ? 0 : float2(i & 1, i >> 1) * .5 - .25;
+        float contribution = samples == 1 ? 1 : middle ? 1 - weight : weight * .25;
+        float2 sp = pixel + offset;
+        float sd = middle ? distance : dockDistance(sp);
+        if (!compositorClip && sd > 0) continue;
+        float sampleMask = !compositorClip ? 1 - smoothstep(-1.5, 0.5, sd) : 1;
+        float sampleBand = borderWidth > 0
+            ? border.a * smoothstep(-borderWidth - 0.5, -borderWidth + 0.5, sd)
+            : 0;
+        Glass dock = glassAt(sp - center, halfSize, dockRadii, refraction, sd);
+        float t = dock.inside * invDpi;
+        float rim = sqrt(saturate(1 - (1 - t) * (1 - t)));
+        float specS = 0;
+        if (rim > 0) {
+            float d = -dot(float2(dock.outNormal.x, -dock.outNormal.y), lightDir);
+            specS = (max(0, d) + max(0, -d) * rimBounce) * rim;
+        }
+        float specA = specS * specS;
+        float specAdd = specS * saturate(specA * rimOpacity);
+        float w = contribution * max(sampleMask * (1 - sampleBand), 1e-4);
+        shiftSum += dock.shift * w;
+        bezelSum += dock.bezelEdge * w;
+        fresSum += saturate(dock.fresnel * fresnel * 0.35) * w;
+        specAlphaSum += specA * w;
+        specSSum += specAdd * w;
+        maskSum += sampleMask * contribution;
+        bandSum += sampleBand * sampleMask * contribution;
+        activeWeight += w;
+    }
+    BakeOutput output;
+    if (activeWeight > 0) {
+        float invW = 1.0 / activeWeight;
+        output.mapA = float4(shiftSum * invW, bezelSum * invW, fresSum * invW);
+        float outBand = maskSum > 1e-4 ? bandSum / maskSum : 0;
+        output.mapB = float4(specAlphaSum * invW, specSSum * invW, maskSum, outBand);
+    } else {
+        output.mapA = 0;
+        output.mapB = 0;
+    }
+    return output;
+}
+float4 bakedDockPs(VertexOutput input) : SV_Target {
+    int3 coord = int3(int2(input.position.xy), 0);
+    float4 mapB = dockMapB.Load(coord);
+    float mask = mapB.z;
+    if (mask <= 0.0001) return 0;
+    float2 pixel = input.position.xy + outputOffset.xy;
+    float4 original = backdrop.SampleLevel(linearClamp, pixel / imageSize, 0);
+    if (original.a <= 0.001) return 0;
+    float4 mapA = dockMapA.Load(coord);
+    float2 shift = mapA.xy;
+    float bezelEdge = mapA.z;
+    float fresMix = mapA.w;
+    float3 color;
+    if (dot(shift, shift) <= 1e-4 && blurAmount <= 0.001) {
+        color = original.rgb;
+    } else {
+        Glass g = (Glass)0;
+        g.shift = shift;
+        g.bezelEdge = bezelEdge;
+        color = refractedBackdrop(pixel, g, 1.0, BUTTON_LENS_CAP);
+    }
+    color = applyBodyGrade(color, bodySaturation, bodyBrightness, bodyTint,
+                           float3(bodyTintR, bodyTintG, bodyTintB));
+    if (fresMix > 0.001)
+        color = lerp(color, 1.0, fresMix);
+    float specAlpha = mapB.x;
+    if (specAlpha > 0.0001) {
+        float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        float3 saturated = saturate(lerp(luma, color, rimSaturation));
+        color = lerp(color, saturated, specAlpha);
+        color = color * (1 - saturate(specAlpha * rimOpacity)) + mapB.y;
+    }
+    float alpha = mask * original.a;
+    float4 result = float4(color * alpha, alpha);
+    float band = mapB.w;
+    if (band > 0.0001)
+        result = lerp(result, float4(border.rgb, 1) * mask, band);
+    return dither8(saturate(result), input.position.xy);
 }
 )";
 
     std::timed_mutex mutex;
-    // The newest origin UpdatePosition handed over while the mutex was busy.
+    std::mutex renderMutex;
     std::atomic<bool> originDeferred{};
     std::atomic<uint64_t> deferredOrigin{};
     DWORD compositorProcess{};
@@ -7212,8 +7368,6 @@ float4 ps(VertexOutput input) : SV_Target {
     std::shared_ptr<Source> geometrySource;
     winrt::com_ptr<ID3D11Texture2D> geometryReadback;
     float compositorBounds[4]{};
-    // A compositor value in a probe pixel's 24 colour bits, at 1/16 DIP: the expression that paints it and the read
-    // that undoes it.
     static std::wstring EncodeDip24(std::wstring const& dip) {
         std::wstring value = L"Floor((" + dip + L" + 32768) * 16)";
         return L"ColorRGB(255, Floor(" + value + L" / 65536), Floor(" + value + L" / 256) - Floor(" + value +
@@ -7242,13 +7396,15 @@ float4 ps(VertexOutput input) : SV_Target {
         winrt::com_ptr<ID3DBlob> pixel;
         winrt::com_ptr<ID3DBlob> copy;
         winrt::com_ptr<ID3DBlob> blur;
+        winrt::com_ptr<ID3DBlob> bakeDock;
+        winrt::com_ptr<ID3DBlob> bakedDock;
     };
 
     static ShaderBytecode const& GetShaderBytecode() {
         static std::mutex cacheMutex;
         static ShaderBytecode cache;
         std::lock_guard lock(cacheMutex);
-        if (cache.vertex && cache.pixel && cache.copy && cache.blur)
+        if (cache.vertex && cache.pixel && cache.copy && cache.blur && cache.bakeDock && cache.bakedDock)
             return cache;
         auto compile = [](const char* entry, const char* target) {
             winrt::com_ptr<ID3DBlob> code;
@@ -7261,7 +7417,8 @@ float4 ps(VertexOutput input) : SV_Target {
                 {nullptr, nullptr}};
             winrt::check_hresult(D3DCompile(
                 kShader, sizeof(kShader) - 1, "liquid-glass", macros,
-                nullptr, entry, target, D3DCOMPILE_ENABLE_STRICTNESS, 0,
+                nullptr, entry, target,
+                D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                 code.put(), nullptr));
             return code;
         };
@@ -7270,6 +7427,8 @@ float4 ps(VertexOutput input) : SV_Target {
         compiled.pixel = compile("ps", "ps_5_0");
         compiled.copy = compile("copyPs", "ps_5_0");
         compiled.blur = compile("boxBlurPs", "ps_5_0");
+        compiled.bakeDock = compile("bakeDockPs", "ps_5_0");
+        compiled.bakedDock = compile("bakedDockPs", "ps_5_0");
         cache = std::move(compiled);
         return cache;
     }
@@ -7292,36 +7451,97 @@ float4 ps(VertexOutput input) : SV_Target {
     float motionSampleSeconds{1.0f / 60};
     bool motionActive{};
     bool effectsAnimating{}, pointerActive{};
-    // The hover lens (lens 0 with lensShapeParams.x below 0): its edges and the pointer blob, sprung per present.
     struct {
-        float edge[4]{}, speed[4]{};  // left, right, top, bottom, output pixels.
+        float edge[4]{}, speed[4]{};
         float blobX{}, blobY{}, blobVx{}, blobVy{}, opacity{}, fadeMs{200};
-        int lead{-1};  // The edge running ahead: 0 left, 1 right.
+        int lead{-1};
         bool placed{}, blobSeated{};
     } hover;
     HighlightTuning tuning{};
-    float effectDt{16};  // The last present's step, ms.
-    float glintActive{}; // Pointer presence the shader sees: snaps to 1 on entry, settles out after the pointer leaves.
+    float effectDt{16};
     BOOL effectsAllowed{TRUE};
-    float pointerX{}, pointerY{}, velocityX{}, velocityY{};
-    float fluidX{}, fluidY{}, fluidDx{}, fluidDy{};
-    double effectSeconds{};
-    std::chrono::steady_clock::time_point pointerAt{}, effectAt{}, preferenceAt{};
+    float pointerX{}, pointerY{};
+    std::chrono::steady_clock::time_point effectAt{}, preferenceAt{};
     bool motionObservationPending{};
-    HRESULT failure{S_OK};
+    std::atomic<HRESULT> failure{S_OK};
+    std::atomic<bool> presentedOnce{};
     std::chrono::steady_clock::time_point lastPresent{};
     HMONITOR presentMonitor{};
-    HWND presentationWindow{}; // Static samples can have a display owner without a capture HWND.
+    HWND presentationWindow{};
     std::chrono::steady_clock::time_point nextDisplayProbe{};
     std::chrono::nanoseconds presentInterval{};
     bool limitToDisplay{true};
     PTP_WORK presentWork{};
-    HANDLE frameLatencyWaitable{};
-    HANDLE presentTimer{};
+    winrt::handle frameLatencyWaitable;
+    winrt::handle presentTimer;
     struct PresentWorkContext {
         LiquidRenderer* renderer{};
     };
-    PresentWorkContext* presentWorkContext{};
+    std::unique_ptr<PresentWorkContext> presentWorkContext;
+    bool compositeDirty{true};
+    RECT cachedCompositeRect{};
+    float cachedCompositeBodyMode{-1.0f};
+    float cachedCompositeTint[3]{};
+    bool bodyDirty{true};
+    LensConstants cachedBodyLens{};
+    bool blurDirty{true};
+    float cachedBlurStrength{-1.0f};
+    int blurOutputSlot{-1};
+    struct DockMapKey {
+        UINT width{}, height{};
+        float center[2]{};
+        float halfSize[2]{};
+        float radius{};
+        float surface{}, bezelWidth{}, thickness{}, refractiveIndex{}, refraction{};
+        float lightAngle{}, rimOpacity{}, rimBounce{}, fresnel{}, dpiScale{};
+        uint32_t compositorClip{};
+        float borderAlpha{}, borderWidth{};
+        float dockShape[4]{};
+        float dockPolygons[4]{};
+        float dockCorners[kMaxDockCorners][4]{};
+        float dockFillets[kMaxDockCorners][4]{};
+    };
+    static DockMapKey MakeDockMapKey(LensConstants const& l, UINT w, UINT h, bool clip) {
+        DockMapKey key{};
+        key.width = w;
+        key.height = h;
+        std::copy_n(l.center, 2, key.center);
+        std::copy_n(l.halfSize, 2, key.halfSize);
+        key.radius = l.radius;
+        key.surface = l.optics.surface;
+        key.bezelWidth = l.optics.bezelWidth;
+        key.thickness = l.optics.thickness;
+        key.refractiveIndex = l.optics.refractiveIndex;
+        key.refraction = l.optics.refraction;
+        key.lightAngle = l.optics.lightAngle;
+        key.rimOpacity = l.optics.rimOpacity;
+        key.rimBounce = l.optics.rimBounce;
+        key.fresnel = l.optics.fresnel;
+        key.dpiScale = l.optics.dpiScale;
+        key.compositorClip = clip ? 1u : 0u;
+        key.borderAlpha = l.border[3];
+        key.borderWidth = l.borderWidth;
+        std::copy_n(l.dockShape, 4, key.dockShape);
+        std::copy_n(l.dockPolygons, 4, key.dockPolygons);
+        memcpy(key.dockCorners, l.dockCorners, sizeof(key.dockCorners));
+        memcpy(key.dockFillets, l.dockFillets, sizeof(key.dockFillets));
+        return key;
+    }
+    static bool SameDockMapKey(DockMapKey const& a, DockMapKey const& b) {
+        return memcmp(&a, &b, sizeof(a)) == 0;
+    }
+    static bool HasVisibleLens(LensConstants const& l) {
+        uint32_t count = std::min<uint32_t>(l.lensCount, kMaxButtonLenses);
+        for (uint32_t i = 0; i < count; ++i)
+            if (l.lensFades[i][0] < 0.9999f) return true;
+        return false;
+    }
+    bool dockMapValid{};
+    bool dockMapCandidateValid{};
+    DockMapKey cachedDockMapKey{};
+    DockMapKey candidateDockMapKey{};
+    uint64_t dockMapBakes{};
+    uint64_t dockMapHits{};
     std::vector<std::shared_ptr<Source>> sources;
     std::vector<std::shared_ptr<Source>> parked;
     PTP_WORK sourceWork{};
@@ -7342,14 +7562,18 @@ float4 ps(VertexOutput input) : SV_Target {
     winrt::com_ptr<ID3D11Texture2D> renderedBody;
     winrt::com_ptr<ID3D11RenderTargetView> renderedBodyTarget;
     winrt::com_ptr<ID3D11ShaderResourceView> renderedBodyView;
-    // Shared scratch and panel result.
     winrt::com_ptr<ID3D11Texture2D> blurTextures[2];
     winrt::com_ptr<ID3D11RenderTargetView> blurTargets[2];
     winrt::com_ptr<ID3D11ShaderResourceView> blurViews[2];
+    winrt::com_ptr<ID3D11Texture2D> dockMapTextures[2];
+    winrt::com_ptr<ID3D11RenderTargetView> dockMapTargets[2];
+    winrt::com_ptr<ID3D11ShaderResourceView> dockMapViews[2];
     winrt::com_ptr<ID3D11VertexShader> vertexShader;
     winrt::com_ptr<ID3D11PixelShader> pixelShader;
     winrt::com_ptr<ID3D11PixelShader> copyPixelShader;
     winrt::com_ptr<ID3D11PixelShader> boxBlurPixelShader;
+    winrt::com_ptr<ID3D11PixelShader> bakeDockPixelShader;
+    winrt::com_ptr<ID3D11PixelShader> bakedDockPixelShader;
     winrt::com_ptr<ID3D11Buffer> constants;
     winrt::com_ptr<ID3D11Buffer> copyConstants;
     winrt::com_ptr<ID3D11Buffer> blurConstants;
@@ -7357,18 +7581,15 @@ float4 ps(VertexOutput input) : SV_Target {
     winrt::com_ptr<ID3D11BlendState> copyBlend;
     ContainerVisual visualRoot{nullptr};
     SpriteVisual pixels{nullptr};
-    // A second output with only the lenses of scrolled content, in that content's own pixels. Its owner hosts
-    // layerPixels inside the content, so the compositor scrolls the plates with the text over them.
     winrt::com_ptr<IDXGISwapChain1> layerChain;
     winrt::com_ptr<ID3D11RenderTargetView> layerTarget;
     LensConstants layerLens{};
     UINT layerWidth{}, layerHeight{};
-    float layerRows[2]{}; // Drawn each frame; the rest stays clear.
+    float layerRows[2]{};
     SpriteVisual layerPixels{nullptr};
 
     ~LiquidRenderer() { TakeUnderLock().Drain(); }
 
-    // A premultiplied flip-model swapchain and the brush that composes it.
     CompositionSurfaceBrush CreateChain(Compositor const& compositor, UINT pixelWidth, UINT pixelHeight,
                                         UINT flags, winrt::com_ptr<IDXGISwapChain1>& chain) {
         winrt::com_ptr<IDXGIAdapter> adapter;
@@ -7407,7 +7628,6 @@ float4 ps(VertexOutput input) : SV_Target {
                     UINT pixelWidth, UINT pixelHeight, HWND displayWindow=nullptr,
                     bool capToDisplay=true) {
         try {
-            // A null taskbar hosts the editor's static sample, with no capture.
             if (!pixelWidth || !pixelHeight ||
                 (taskbarWindow && !capture::GraphicsCaptureSession::IsSupported())) return false;
             taskbar = taskbarWindow;
@@ -7443,6 +7663,12 @@ float4 ps(VertexOutput input) : SV_Target {
             winrt::check_hresult(device->CreatePixelShader(
                 code.blur->GetBufferPointer(), code.blur->GetBufferSize(),
                 nullptr, boxBlurPixelShader.put()));
+            winrt::check_hresult(device->CreatePixelShader(
+                code.bakeDock->GetBufferPointer(), code.bakeDock->GetBufferSize(),
+                nullptr, bakeDockPixelShader.put()));
+            winrt::check_hresult(device->CreatePixelShader(
+                code.bakedDock->GetBufferPointer(), code.bakedDock->GetBufferSize(),
+                nullptr, bakedDockPixelShader.put()));
             D3D11_BUFFER_DESC constantDescription{};
             constantDescription.ByteWidth = sizeof(LensConstants);
             constantDescription.Usage = D3D11_USAGE_DEFAULT;
@@ -7477,8 +7703,8 @@ float4 ps(VertexOutput input) : SV_Target {
                 DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, swapChain);
             auto pacedSwapChain = swapChain.as<IDXGISwapChain2>();
             winrt::check_hresult(pacedSwapChain->SetMaximumFrameLatency(1));
-            frameLatencyWaitable =
-                pacedSwapChain->GetFrameLatencyWaitableObject();
+            frameLatencyWaitable.attach(
+                pacedSwapChain->GetFrameLatencyWaitableObject());
             if (!frameLatencyWaitable)
                 throw winrt::hresult_error(E_FAIL);
             surfaceBrush.Stretch(CompositionStretch::Fill);
@@ -7488,11 +7714,14 @@ float4 ps(VertexOutput input) : SV_Target {
             visualRoot = compositor.CreateContainerVisual();
             visualRoot.RelativeSizeAdjustment({1, 1});
             visualRoot.Children().InsertAtBottom(pixels);
-            if (!ResizeLocked(pixelWidth, pixelHeight)) return false;
-            presentTimer = CreateWaitableTimerExW(nullptr, nullptr,
-                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
+            if (!ResizeLocked(pixelWidth, pixelHeight)) {
+                TakeLocked().Drain();
+                return false;
+            }
+            presentTimer.attach(CreateWaitableTimerExW(nullptr, nullptr,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE));
             if (!presentTimer) winrt::throw_last_error();
-            presentWorkContext = new PresentWorkContext{this};
+            presentWorkContext = std::make_unique<PresentWorkContext>(PresentWorkContext{this});
             presentWork = CreateThreadpoolWork(
                 [](PTP_CALLBACK_INSTANCE, void* raw, PTP_WORK) {
                     ActiveScope active;
@@ -7504,9 +7733,8 @@ float4 ps(VertexOutput input) : SV_Target {
                         if (renderer->running && !FAILED(renderer->failure) &&
                             renderer->geometryReady &&
                             renderer->pendingPresent)
-                            waitable = renderer->frameLatencyWaitable;
+                            waitable = renderer->frameLatencyWaitable.get();
                     }
-                    // A null waitable means another thread already stored this renderer's failure.
                     DWORD waited = waitable ? WaitForSingleObject(waitable, 100) : WAIT_FAILED;
                     DWORD error = waitable && waited == WAIT_FAILED ? GetLastError() : 0;
                     if (waited == WAIT_OBJECT_0) {
@@ -7515,7 +7743,7 @@ float4 ps(VertexOutput input) : SV_Target {
                         {
                             std::lock_guard lock(renderer->mutex);
                             deadline = renderer->lastPresent + renderer->presentInterval;
-                            timer = renderer->presentTimer;
+                            timer = renderer->presentTimer.get();
                         }
                         auto remaining = deadline - std::chrono::steady_clock::now();
                         if (timer && remaining > std::chrono::steady_clock::duration::zero()) {
@@ -7527,7 +7755,8 @@ float4 ps(VertexOutput input) : SV_Target {
                             if (waited == WAIT_FAILED) error = GetLastError();
                         }
                     }
-                    std::lock_guard lock(renderer->mutex);
+                    std::unique_lock renderLock(renderer->renderMutex);
+                    std::unique_lock stateLock(renderer->mutex);
                     if (!renderer->running || g_stopping) {
                         renderer->presentWorkPending = false;
                         return;
@@ -7541,16 +7770,16 @@ float4 ps(VertexOutput input) : SV_Target {
                                renderer->pendingPresent) {
                         renderer->lastPresent =
                             std::chrono::steady_clock::now();
-                        renderer->RenderLocked();
+                        renderer->RenderCore(&stateLock);
                     }
-                    renderer->TakeDeferredOriginLocked(); // Handed over during this render.
+                    renderer->TakeDeferredOriginLocked();
                     renderer->presentWorkPending = false;
-                    if (renderer->motionActive || renderer->effectsAnimating || renderer->pendingPresent)
+                    if (renderer->running && !g_stopping &&
+                        (renderer->motionActive || renderer->effectsAnimating || renderer->pendingPresent))
                         renderer->SchedulePresentLocked();
-                }, presentWorkContext, nullptr);
+                }, presentWorkContext.get(), nullptr);
             if (!presentWork) {
-                delete presentWorkContext;
-                presentWorkContext = nullptr;
+                presentWorkContext.reset();
                 winrt::throw_last_error();
             }
             running = true;
@@ -7558,6 +7787,7 @@ float4 ps(VertexOutput input) : SV_Target {
                    taskbar, width, height, unsigned(selected));
             return true;
         } catch (...) {
+            TakeLocked().Drain();
             Wh_Log(L"[UWLIQUID] renderer init failed hr=%08X",
                    winrt::to_hresult().value);
             return false;
@@ -7581,13 +7811,10 @@ float4 ps(VertexOutput input) : SV_Target {
         }
         PCWSTR properties[]{L"Offset.X",L"Offset.Y",L"Size.X",L"Size.Y"};
         for (int i=0; i<4; ++i) {
-            // A capture of these 16 offscreen pixels observes native implicit
-            // motion; XAML getters only expose its layout destination.
             auto expression = compositor.CreateExpressionAnimation(EncodeDip24(L"dock." + std::wstring(properties[i])));
             expression.SetReferenceParameter(L"dock",geometry);
             dockSamples[i].StartAnimation(L"Color",expression);
         }
-        // Captured directly, never attached to the displayed visual tree.
         EnsureGeometryCapture();
     }
 
@@ -7618,8 +7845,6 @@ float4 ps(VertexOutput input) : SV_Target {
             auto visual = compositor.CreateSpriteVisual();
             visual.Size({2,2}); visual.Offset({float(component*2),0,0});
             auto brush = compositor.CreateColorBrush();
-            // The button's own place in hull DIP. Not recovered from the hull, which runs ahead of Start while
-            // the lead covers a new layout.
             auto expression = compositor.CreateExpressionAnimation(EncodeDip24(
                 StripOrigin() + L" + button.Offset.X + local." + (component ? L"clipCenter" : L"nativeCenter")));
             expression.SetReferenceParameter(L"geometry",metrics);
@@ -7634,9 +7859,6 @@ float4 ps(VertexOutput input) : SV_Target {
         tag.Size({2,2}); tag.Offset({4,0,0});
         tag.Brush(compositor.CreateColorBrush({255,BYTE(probe.tag>>16),BYTE(probe.tag>>8),BYTE(probe.tag)}));
         probe.row.Children().InsertAtTop(tag);
-        // The last two pixels already fit in the geometry row. Refer to the
-        // XAML facade used by native StartAnimation, plus its button visual,
-        // so compositor fades are sampled without UI-thread polling.
         auto opacity = compositor.CreateSpriteVisual();
         opacity.Size({2,2}); opacity.Offset({6,0,0});
         auto opacityBrush = compositor.CreateColorBrush();
@@ -7679,7 +7901,6 @@ float4 ps(VertexOutput input) : SV_Target {
             bool accepted{};
             {
                 std::lock_guard lock(mutex);
-                // Another caller may have installed a live source since the first lock.
                 if (running && !(geometrySource && !geometrySource->closed)) {
                     geometrySource = source;
                     source->active = true;
@@ -7712,13 +7933,22 @@ float4 ps(VertexOutput input) : SV_Target {
             blurViews[i] = nullptr;
             blurTargets[i] = nullptr;
             blurTextures[i] = nullptr;
+            dockMapViews[i] = nullptr;
+            dockMapTargets[i] = nullptr;
+            dockMapTextures[i] = nullptr;
         }
+        dockMapValid = false;
+        dockMapCandidateValid = false;
         if (width && height) {
             context->Flush();
             HRESULT hr = swapChain->ResizeBuffers(
                 2, pixelWidth, pixelHeight, DXGI_FORMAT_B8G8R8A8_UNORM,
                 DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
-            if (FAILED(hr)) return false;
+            if (FAILED(hr)) {
+                HRESULT removed = device->GetDeviceRemovedReason();
+                failure = FAILED(removed) ? removed : hr;
+                return false;
+            }
         }
         D3D11_TEXTURE2D_DESC description{};
         description.Width = pixelWidth;
@@ -7733,37 +7963,33 @@ float4 ps(VertexOutput input) : SV_Target {
         winrt::com_ptr<ID3D11Texture2D> newComposite;
         winrt::com_ptr<ID3D11RenderTargetView> newCompositeTarget;
         winrt::com_ptr<ID3D11ShaderResourceView> newCompositeView;
-        if (FAILED(device->CreateTexture2D(
-                &description, nullptr, newComposite.put())) ||
-            FAILED(device->CreateRenderTargetView(
-                newComposite.get(), nullptr, newCompositeTarget.put())) ||
-            FAILED(device->CreateShaderResourceView(
-                newComposite.get(), nullptr, newCompositeView.put())))
+        auto recordFail = [&](HRESULT hr) {
+            HRESULT removed = device->GetDeviceRemovedReason();
+            failure = FAILED(removed) ? removed : hr;
             return false;
+        };
+        HRESULT hr = device->CreateTexture2D(&description, nullptr, newComposite.put());
+        if (FAILED(hr)) return recordFail(hr);
+        hr = device->CreateRenderTargetView(newComposite.get(), nullptr, newCompositeTarget.put());
+        if (FAILED(hr)) return recordFail(hr);
+        hr = device->CreateShaderResourceView(newComposite.get(), nullptr, newCompositeView.put());
+        if (FAILED(hr)) return recordFail(hr);
         description.Width = std::max(1u, pixelWidth / 2);
         description.Height = std::max(1u, pixelHeight / 2);
         winrt::com_ptr<ID3D11Texture2D> newBlurTextures[2];
         winrt::com_ptr<ID3D11RenderTargetView> newBlurTargets[2];
         winrt::com_ptr<ID3D11ShaderResourceView> newBlurViews[2];
         for (int i = 0; i < 2; ++i) {
-            if (FAILED(device->CreateTexture2D(
-                    &description, nullptr, newBlurTextures[i].put())) ||
-                FAILED(device->CreateRenderTargetView(
-                    newBlurTextures[i].get(), nullptr,
-                    newBlurTargets[i].put())) ||
-                FAILED(device->CreateShaderResourceView(
-                    newBlurTextures[i].get(), nullptr, newBlurViews[i].put())))
-                return false;
+            hr = device->CreateTexture2D(&description, nullptr, newBlurTextures[i].put());
+            if (FAILED(hr)) return recordFail(hr);
+            hr = device->CreateRenderTargetView(newBlurTextures[i].get(), nullptr, newBlurTargets[i].put());
+            if (FAILED(hr)) return recordFail(hr);
+            hr = device->CreateShaderResourceView(newBlurTextures[i].get(), nullptr, newBlurViews[i].put());
+            if (FAILED(hr)) return recordFail(hr);
         }
         composite = std::move(newComposite);
         compositeTarget = std::move(newCompositeTarget);
         compositeView = std::move(newCompositeView);
-        D3D11_TEXTURE2D_DESC bodyDescription{};
-        composite->GetDesc(&bodyDescription);
-        if (FAILED(device->CreateTexture2D(&bodyDescription,nullptr,renderedBody.put())) ||
-            FAILED(device->CreateRenderTargetView(renderedBody.get(),nullptr,renderedBodyTarget.put())) ||
-            FAILED(device->CreateShaderResourceView(renderedBody.get(),nullptr,renderedBodyView.put())))
-            return false;
         for (int i = 0; i < 2; ++i) {
             blurTextures[i] = std::move(newBlurTextures[i]);
             blurTargets[i] = std::move(newBlurTargets[i]);
@@ -7773,10 +7999,17 @@ float4 ps(VertexOutput input) : SV_Target {
         blurHeight = description.Height;
         width = pixelWidth;
         height = pixelHeight;
+        compositeDirty = true;
+        bodyDirty = true;
+        blurDirty = true;
+        blurOutputSlot = -1;
+        cachedBlurStrength = -1.0f;
+        cachedCompositeBodyMode = -1.0f;
         return true;
     }
 
     void SetPreviewBackdrop(std::span<const uint32_t> pixels) {
+        std::lock_guard renderLock(renderMutex);
         std::lock_guard lock(mutex);
         if (taskbar || pixels.size() != size_t(width) * height)
             throw winrt::hresult_invalid_argument();
@@ -7800,6 +8033,7 @@ float4 ps(VertexOutput input) : SV_Target {
         winrt::check_hresult(device->CreateShaderResourceView(
             source->latest.get(), nullptr, source->latestView.put()));
         sources = {source};
+        compositeDirty = true;
     }
 
     static bool SameLensInput(LensConstants const& a, LensConstants const& b) {
@@ -7814,7 +8048,6 @@ float4 ps(VertexOutput input) : SV_Target {
             if (a.center[axis] != b.center[axis] ||
                 a.halfSize[axis] != b.halfSize[axis])
                 return false;
-        // The hover lens moves by its own springs, never by native motion: the follower leaves it alone.
         for (uint32_t i = HoverLens(a) ? 1 : 0; i < a.lensCount; ++i) {
             for (int component = 0; component < 4; ++component)
                 if (a.lensRects[i][component] != b.lensRects[i][component] ||
@@ -7996,21 +8229,32 @@ float4 ps(VertexOutput input) : SV_Target {
     bool UpdateGeometry(RECT const& taskbarBounds, UINT pixelWidth,
                         UINT pixelHeight, LensConstants const& newLens,
                         float dipScale = 1) {
-        std::lock_guard lock(mutex);
+        std::unique_lock lock(mutex);
+        if (!running || FAILED(failure)) return false;
+        bool needsResize = width != pixelWidth || height != pixelHeight || !composite;
+        std::unique_lock<std::mutex> renderLock;
+        if (needsResize) {
+            lock.unlock();
+            renderLock = std::unique_lock(renderMutex);
+            lock.lock();
+            if (!running || FAILED(failure) || !ResizeLocked(pixelWidth, pixelHeight))
+                return false;
+        }
         UpdateDisplayCadenceLocked();
-        if (!running || FAILED(failure) ||
-            !ResizeLocked(pixelWidth, pixelHeight))
-            return false;
         auto now = std::chrono::steady_clock::now();
         BOOL allowEffects = FALSE;
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &allowEffects, 0);
         bool preferenceChanged = allowEffects != effectsAllowed;
         effectsAllowed = allowEffects;
         preferenceAt = now;
+        bool rectChanged = !EqualRect(&taskbarRect, &taskbarBounds);
         bool changed = !geometryReady ||
                        preferenceChanged ||
-                       !EqualRect(&taskbarRect, &taskbarBounds) ||
+                       rectChanged ||
                        !SameLensInput(lens, newLens);
+        if (rectChanged || lens.bodyMode != newLens.bodyMode ||
+            memcmp(lens.bodyMaterialTint, newLens.bodyMaterialTint, sizeof(float) * 3) != 0)
+            compositeDirty = true;
         bool motionChanged =
             !geometryReady || !SameMotionGeometry(lens, newLens);
         if (motionActive && motionChanged) {
@@ -8025,7 +8269,7 @@ float4 ps(VertexOutput input) : SV_Target {
             }
         }
         taskbarRect = taskbarBounds;
-        originDeferred = false; // These bounds are newer than any handed-over origin.
+        originDeferred.store(false, std::memory_order_relaxed);
         for (auto const& source : sources)
             if (source->visualBackdrop) source->rect = taskbarBounds;
         geometryScale = dipScale;
@@ -8035,18 +8279,23 @@ float4 ps(VertexOutput input) : SV_Target {
         return true;
     }
 
-    // Lenses of scrolled content for the second output, in its pixels; only rows top to bottom are drawn.
-    // Returns the visual showing it at one texture pixel per unit.
     SpriteVisual UpdateLayer(UINT pixelWidth, UINT pixelHeight, float top, float bottom, LensConstants const& lenses) {
-        std::lock_guard lock(mutex);
-        if (!running || FAILED(failure)) return nullptr;
         pixelWidth = std::clamp<UINT>(pixelWidth, 1, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
         pixelHeight = std::clamp<UINT>(pixelHeight, 1, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+        std::unique_lock lock(mutex);
+        if (!running || FAILED(failure)) return nullptr;
+        bool needCreateOrResize = !layerChain || pixelWidth != layerWidth || pixelHeight != layerHeight;
+        std::unique_lock<std::mutex> renderLock;
+        if (needCreateOrResize) {
+            lock.unlock();
+            renderLock = std::unique_lock(renderMutex);
+            lock.lock();
+            if (!running || FAILED(failure)) return nullptr;
+        }
         bool resized = pixelWidth != layerWidth || pixelHeight != layerHeight;
         if (!layerChain) {
             auto compositor = pixels.Compositor();
             auto brush = CreateChain(compositor, pixelWidth, pixelHeight, 0, layerChain);
-            // Unstretched: across a resize the old frame keeps its scale until the new one presents.
             brush.Stretch(CompositionStretch::None);
             brush.HorizontalAlignmentRatio(0);
             brush.VerticalAlignmentRatio(0);
@@ -8057,7 +8306,12 @@ float4 ps(VertexOutput input) : SV_Target {
             ID3D11RenderTargetView* noTarget{};
             context->OMSetRenderTargets(1, &noTarget, nullptr);
             context->Flush();
-            winrt::check_hresult(layerChain->ResizeBuffers(2, pixelWidth, pixelHeight, DXGI_FORMAT_B8G8R8A8_UNORM, 0));
+            HRESULT hr = layerChain->ResizeBuffers(2, pixelWidth, pixelHeight, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+            if (FAILED(hr)) {
+                HRESULT removed = device->GetDeviceRemovedReason();
+                failure = FAILED(removed) ? removed : hr;
+                return nullptr;
+            }
         }
         if (resized) layerPixels.Size({float(pixelWidth), float(pixelHeight)});
         bool changed = resized || top != layerRows[0] || bottom != layerRows[1] || !SameLensInput(layerLens, lenses);
@@ -8070,17 +8324,17 @@ float4 ps(VertexOutput input) : SV_Target {
         return layerPixels;
     }
 
-    // The UI thread calls this for every step of a window drag. A render holds
-    // the mutex while it submits GPU work, which took over 100 ms under load, so
-    // a busy mutex hands the newest origin to that render instead of waiting.
     bool UpdatePosition(POINT origin) {
         std::unique_lock lock(mutex, std::try_to_lock);
         if (!lock) {
-            deferredOrigin = uint64_t(uint32_t(origin.x)) << 32 | uint32_t(origin.y);
-            originDeferred = true;
+            deferredOrigin.store(uint64_t(uint32_t(origin.x)) << 32 | uint32_t(origin.y), std::memory_order_relaxed);
+            originDeferred.store(true, std::memory_order_release);
+            // Dekker re-check: if the render thread released mutex between try_to_lock and
+            // publishing originDeferred, drain it now so the final drag position is never dropped.
+            if (std::unique_lock retry(mutex, std::try_to_lock); retry) TakeDeferredOriginLocked();
             return true;
         }
-        originDeferred = false;
+        originDeferred.store(false, std::memory_order_relaxed);
         return MoveToLocked(origin);
     }
 
@@ -8089,80 +8343,67 @@ float4 ps(VertexOutput input) : SV_Target {
         if(taskbarRect.left==origin.x && taskbarRect.top==origin.y) return true;
         OffsetRect(&taskbarRect,origin.x-taskbarRect.left,origin.y-taskbarRect.top);
         for(auto const& source:sources) if(source->visualBackdrop) source->rect=taskbarRect;
+        compositeDirty = true;
         SchedulePresentLocked();
         return true;
     }
 
     void TakeDeferredOriginLocked() {
-        if (!originDeferred.exchange(false)) return;
-        uint64_t packed = deferredOrigin;
+        if (!originDeferred.exchange(false, std::memory_order_acq_rel)) return;
+        uint64_t packed = deferredOrigin.load(std::memory_order_relaxed);
         MoveToLocked({LONG(int32_t(packed >> 32)), LONG(int32_t(packed))});
+    }
+
+    static bool PointerNearInteractive(LensConstants const& l, float px, float py, float ox, float oy) {
+        uint32_t count = std::min<uint32_t>(l.lensCount, kMaxButtonLenses);
+        float padBase = std::max(l.optics.dpiScale, 1.0f) * 16.0f;
+        for (uint32_t i = 0; i < count; ++i) {
+            float kind = l.lensShapeParams[i][3];
+            if (kind < 1.5f || kind > 5.5f || l.lensFades[i][0] >= 0.9999f) continue;
+            float cx = l.lensNativeRects[i][0] + ox;
+            float cy = l.lensNativeRects[i][1] + oy;
+            float hw = l.lensNativeRects[i][2];
+            float hh = l.lensNativeRects[i][3];
+            float pad = std::max(padBase, std::min(hw, hh) * 0.75f);
+            if (std::abs(px - cx) <= hw + pad && std::abs(py - cy) <= hh + pad) return true;
+        }
+        return false;
     }
 
     void SetPointer(float x, float y, bool active) noexcept {
         std::lock_guard lock(mutex);
-        if (!running || (lens.optics.fluidStrength <= 0 && lens.optics.glintMode != 2 && !HoverLens(lens))) return;
+        bool uiShimmer = lens.bodyMode == float(BodyMode::Acrylic);
+        if (!running || (!HoverLens(lens) && !uiShimmer)) return;
         if (!std::isfinite(x) || !std::isfinite(y)) { x = y = 0; active = false; }
         auto now = std::chrono::steady_clock::now();
         if (!effectsAllowed && now - preferenceAt < std::chrono::seconds(1)) return;
-        float dt = std::chrono::duration<float, std::milli>(now - pointerAt).count();
-        bool continuous = active && pointerActive && dt > 0 && dt < 100;
-        velocityX = continuous ? (x * width - pointerX) / dt : 0;
-        velocityY = continuous ? (y * height - pointerY) / dt : 0;
-        pointerX = x * width; pointerY = y * height;
-        if (active && !pointerActive) { fluidX = pointerX; fluidY = pointerY; }
-        pointerActive = active; pointerAt = now;
+        float nextX = x * width, nextY = y * height;
+        if (uiShimmer) {
+            bool wasNear = pointerActive && (PointerNearInteractive(lens, pointerX, pointerY, 0, 0) ||
+                PointerNearInteractive(layerLens, pointerX, pointerY, layerLens.outputOffset[0], layerLens.outputOffset[1]));
+            bool nowNear = active && (PointerNearInteractive(lens, nextX, nextY, 0, 0) ||
+                PointerNearInteractive(layerLens, nextX, nextY, layerLens.outputOffset[0], layerLens.outputOffset[1]));
+            pointerX = nextX; pointerY = nextY; pointerActive = active;
+            if (!wasNear && !nowNear) return;
+        } else {
+            pointerX = nextX; pointerY = nextY; pointerActive = active;
+        }
         SchedulePresentLocked();
     }
 
-    void UpdateEffectsLocked(LensConstants& output) {
+    void PollHoverTimingLocked() {
         auto now = std::chrono::steady_clock::now();
         if (now - preferenceAt > std::chrono::seconds(1)) {
             effectsAllowed = FALSE;
             SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &effectsAllowed, 0);
             preferenceAt = now;
         }
-        float dt = effectAt.time_since_epoch().count() ?
+        effectDt = effectAt.time_since_epoch().count() ?
             std::min(50.0f, std::chrono::duration<float, std::milli>(now - effectAt).count()) : 16;
         effectAt = now;
-        effectDt = dt;
-        auto const& settings = output.optics;
         effectsAnimating = false;
-        if (!effectsAllowed || (settings.fluidStrength <= 0 && settings.glintMode <= 0)) {
-            fluidDx = fluidDy = 0;
-            glintActive = 0;
-            return;
-        }
-        effectSeconds = std::fmod(effectSeconds + dt * .001 * settings.glintSpeed, 62.8318530718);
-        float follow = 1 - std::exp(-dt / (25 + settings.fluidViscosity * 180));
-        float settle = 1 - std::exp(-dt / (80 + settings.fluidViscosity * 620));
-        glintActive = pointerActive ? 1 : glintActive * (1 - settle);
-        if (glintActive < 0.01f) glintActive = 0;
-        fluidX += (pointerX - fluidX) * follow;
-        fluidY += (pointerY - fluidY) * follow;
-        float age = std::chrono::duration<float, std::milli>(now - pointerAt).count();
-        float speed = std::hypot(velocityX, velocityY);
-        float amount = pointerActive && speed > 0 && age < 1000 ?
-            std::min(std::min(width, height) * .12f, speed * 45) *
-                settings.fluidStrength * std::exp(-age / 70) : 0;
-        float dx = speed > 0 ? velocityX / speed * amount : 0;
-        float dy = speed > 0 ? velocityY / speed * amount : 0;
-        float easing = amount > std::hypot(fluidDx, fluidDy) ? follow : settle;
-        fluidDx += (dx - fluidDx) * easing; fluidDy += (dy - fluidDy) * easing;
-        if (settings.fluidStrength <= 0 || (amount < .01f && std::hypot(fluidDx, fluidDy) < .01f))
-            fluidDx = fluidDy = 0;
-        output.fluidPointer[0] = settings.fluidStrength > 0 ? fluidX : pointerX;
-        output.fluidPointer[1] = settings.fluidStrength > 0 ? fluidY : pointerY;
-        output.fluidPointer[2] = fluidDx; output.fluidPointer[3] = fluidDy;
-        output.glintClock[0] = float(effectSeconds);
-        output.glintClock[1] = glintActive;
-        output.glintClock[2] = 1;
-        effectsAnimating = (settings.glintMode == 1 && settings.glintStrength > 0) ||
-            fluidDx != 0 || fluidDy != 0 ||
-            (settings.glintMode == 2 && settings.glintStrength > 0 && glintActive > 0 && !pointerActive);
     }
 
-    // Lens 0 is the travelling highlight when its shape marker (native y over x) is below 0.
     static bool HoverLens(LensConstants const& l) { return l.lensCount && l.lensShapeParams[0][0] < 0; }
 
     void SetHighlightTuning(HighlightTuning value) noexcept {
@@ -8170,15 +8411,9 @@ float4 ps(VertexOutput input) : SV_Target {
         tuning = value;
     }
 
-    // The hover lens per present, after the probe has corrected lens 0 to the plate's place: the lens's edges spring
-    // toward that rect (Framer's constants, the leading edge at twice the stiffness), the blob toward the pointer, and
-    // its opacity toward shown; past the jump distance the rect teleports and fades in. The rect leaves through
-    // lensRects, the blob through the native-rect slot the shader unites it from, and the fade multiplies the plate's
-    // own opacity the probe wrote. With animation effects off the rect snaps and the blob stays hidden.
     void StepHoverLocked(LensConstants& out) {
         if (!HoverLens(out)) { hover = {}; return; }
         auto& rect = out.lensRects[0];
-        // No plate (a zero-width clip): the blob alone, sized from the half height the clip slot carries.
         bool blobOnly = rect[2] <= 0;
         float halfHeight = rect[3];
         float target[4]{rect[0] - rect[2], rect[0] + rect[2], rect[1] - rect[3], rect[1] + rect[3]};
@@ -8194,7 +8429,7 @@ float4 ps(VertexOutput input) : SV_Target {
         float currentCenter = (hover.edge[0] + hover.edge[1]) / 2;
         bool jump = !blobOnly && hover.placed && std::abs(rect[0] - currentCenter) > tuning.jumpWidths * width;
         bool snap = blobOnly || !hover.placed || !effectsAllowed || jump;
-        if (jump || (snap && !blobOnly && !hover.placed))  // A placement, not the per-present spring.
+        if (jump || (snap && !blobOnly && !hover.placed))
             Wh_Log(L"[UWLENS] %ls to %.1f,%.1f %.1fx%.1f from %.1f effects=%d probe=%d/%d pointer=%.1f,%.1f active=%d",
                    jump ? L"jump" : L"snap", rect[0], rect[1], rect[2], rect[3], currentCenter, effectsAllowed,
                    lensProbes[0].tag, sampledLensTags[0], pointerX, pointerY, pointerActive);
@@ -8206,23 +8441,23 @@ float4 ps(VertexOutput input) : SV_Target {
         } else if (std::abs(rect[0] - currentCenter) > 0.5f) {
             hover.lead = rect[0] > currentCenter ? 1 : 0;
         }
-        hover.placed = !blobOnly;  // The next plate after the blob alone is a first placement: no travel from nowhere.
-        for (float left = effectDt; left > 0; left -= 4) {  // Semi-implicit Euler in 4 ms steps: stable to k 1000.
+        hover.placed = !blobOnly;
+        for (float left = effectDt; left > 0; left -= 4) {
             float h = std::min(left, 4.f) * .001f;
             if (!snap) for (int e = 0; e < 4; ++e) {
                 float k = tuning.stiffness, c = tuning.damping;
-                if (e == hover.lead) { k *= 2; c *= 1.41421f; }  // Twice the stiffness at the same damping ratio.
+                if (e == hover.lead) { k *= 2; c *= 1.41421f; }
                 hover.speed[e] += (k * (target[e] - hover.edge[e]) - c * hover.speed[e]) * h;
                 hover.edge[e] += hover.speed[e] * h;
             }
-            if (pointerActive) {  // Framer's blob: 500 / 30 at mass 0.5.
+            if (pointerActive) {
                 hover.blobVx += (500 * (pointerX - hover.blobX) - 30 * hover.blobVx) / .5f * h;
                 hover.blobVy += (500 * (pointerY - hover.blobY) - 30 * hover.blobVy) / .5f * h;
                 hover.blobX += hover.blobVx * h;
                 hover.blobY += hover.blobVy * h;
             }
         }
-        float radius = effectsAllowed ? tuning.blobSize * halfHeight : 0;  // The blob's diameter as a share of the height.
+        float radius = effectsAllowed ? tuning.blobSize * halfHeight : 0;
         bool shown = blobOnly ? over && radius > 0 : hovered || over;
         float step = effectDt / std::max(hover.fadeMs, 1.f);
         hover.opacity = std::clamp(hover.opacity + (shown ? step : -step), 0.f, 1.f);
@@ -8230,8 +8465,6 @@ float4 ps(VertexOutput input) : SV_Target {
         out.lensNativeRects[0][0] = hover.blobX;
         out.lensNativeRects[0][1] = hover.blobY;
         if (blobOnly) {
-            // The lens is the blob itself: a circle in the clip slot, so the shader measures depth, refraction and the
-            // rim from it, and no second blob to unite with.
             rect[0] = hover.blobX; rect[1] = hover.blobY; rect[2] = rect[3] = radius;
             out.lensShapeParams[0][1] = out.lensShapeParams[0][2] = radius;
             out.lensNativeRects[0][2] = out.lensNativeRects[0][3] = 0;
@@ -8267,9 +8500,6 @@ float4 ps(VertexOutput input) : SV_Target {
         }
     }
 
-    // Producers only mark the latest state dirty. One zero-delay worker owns
-    // presentation. DXGI can use the fastest desktop output; the high-resolution
-    // timer additionally caps work to the HWND's own monitor without holding mutex.
     void SchedulePresentLocked() {
         pendingPresent = true;
         if (!running || FAILED(failure) || !geometryReady ||
@@ -8279,9 +8509,12 @@ float4 ps(VertexOutput input) : SV_Target {
         SubmitThreadpoolWork(presentWork);
     }
 
-    HRESULT Failure() {
-        std::lock_guard lock(mutex);
-        return failure;
+    HRESULT Failure() const noexcept {
+        return failure.load(std::memory_order_acquire);
+    }
+
+    bool HasPresented() const noexcept {
+        return presentedOnce.load(std::memory_order_acquire);
     }
 
     std::vector<std::pair<HWND, RECT>> CandidateWindows() {
@@ -8300,14 +8533,15 @@ float4 ps(VertexOutput input) : SV_Target {
                 continue;
             }
             RECT rect{}, visible{}, intersection{};
-            // The visible frame lies inside the window rect, so this cheap test
-            // skips most windows before the class and DWM queries, which are syscalls.
             if (!belowTaskbar || !IsWindowVisible(window) || IsIconic(window) ||
-                !GetWindowRect(window, &rect) || !IntersectRect(&intersection, &rect, &dockStrip) ||
-                ClassIs(window, L"Shell_TrayWnd") ||
-                ClassIs(window, L"Shell_SecondaryTrayWnd") ||
-                ClassIs(window, L"Progman") ||
-                ClassIs(window, L"WorkerW")) continue;
+                !GetWindowRect(window, &rect) || !IntersectRect(&intersection, &rect, &dockStrip))
+                continue;
+            wchar_t className[64]{};
+            int classLen = GetClassNameW(window, className, ARRAYSIZE(className));
+            std::wstring_view cls(className, classLen > 0 ? size_t(classLen) : 0);
+            if (cls == L"Shell_TrayWnd" || cls == L"Shell_SecondaryTrayWnd" ||
+                cls == L"Progman" || cls == L"WorkerW")
+                continue;
             DWORD cloaked{};
             if (SUCCEEDED(DwmGetWindowAttribute(
                     window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
@@ -8352,8 +8586,9 @@ float4 ps(VertexOutput input) : SV_Target {
 
     std::shared_ptr<Source> CreateCaptureSource(capture::GraphicsCaptureItem const& item,
                                                HWND window, RECT const& rect, bool visualBackdrop = false) {
+        std::shared_ptr<Source> source;
         try {
-            auto source = std::make_shared<Source>();
+            source = std::make_shared<Source>();
             source->window = window;
             source->visualBackdrop = visualBackdrop;
             source->rect = rect;
@@ -8394,7 +8629,10 @@ float4 ps(VertexOutput input) : SV_Target {
                     source->closed = true;
                     source->active = false;
                     std::lock_guard lock(renderer->mutex);
-                    if (renderer->running) renderer->SchedulePresentLocked();
+                    if (renderer->running) {
+                        renderer->compositeDirty = true;
+                        renderer->SchedulePresentLocked();
+                    }
                 });
             try { source->session.DirtyRegionMode(capture::GraphicsCaptureDirtyRegionMode::ReportOnly); } catch (...) {}
             try { source->session.IsBorderRequired(false); } catch (...) {}
@@ -8407,6 +8645,7 @@ float4 ps(VertexOutput input) : SV_Target {
                 try { source->session.MinUpdateInterval(std::chrono::milliseconds(1)); } catch (...) {}
             return source;
         } catch (...) {
+            if (source) CloseSource(source);
             Wh_Log(L"[UWLIQUID] capture prepare failed hwnd=%p hr=%08X", window,
                    winrt::to_hresult().value);
             return nullptr;
@@ -8475,6 +8714,7 @@ float4 ps(VertexOutput input) : SV_Target {
             old = std::move(sources);
             old.insert(old.end(), parked.begin(), parked.end());
             parked.clear();
+            compositeDirty = true;
             if (compositor) compositorProcess = compositor;
         }
         RetireSources(std::move(old));
@@ -8489,6 +8729,7 @@ float4 ps(VertexOutput input) : SV_Target {
                 source->rect = taskbarRect;
                 sources = {source};
                 source->active = true;
+                compositeDirty = true;
                 accepted = true;
             }
         }
@@ -8506,25 +8747,47 @@ float4 ps(VertexOutput input) : SV_Target {
 
     void UpdateSources(
         std::vector<std::pair<HWND, RECT>> const& candidates) {
+        DWORD compositor = CompositorProcessId();
         std::lock_guard lock(mutex);
         if (!running || FAILED(failure)) return;
-        // Repeated polling/movement must not starve a capture still starting.
-        // A different set/order of windows supersedes the in-flight request.
-        if (sourceWorkPending && requestedSources.size()==candidates.size() &&
-            std::equal(requestedSources.begin(),requestedSources.end(),candidates.begin(),
-                [](auto const& a,auto const& b) { return a.first==b.first; })) {
-            if (!std::equal(requestedSources.begin(),requestedSources.end(),candidates.begin(),
-                [](auto const& a,auto const& b) { return EqualRect(&a.second,&b.second); })) {
-                requestedSources=candidates;
-                sourceUpdatePending=true;
+        auto sameWindows = [](auto const& a, auto const& b) {
+            return a.size() == b.size() &&
+                   std::equal(a.begin(), a.end(), b.begin(),
+                              [](auto const& x, auto const& y) { return x.first == y.first; });
+        };
+        auto sameRects = [](auto const& a, auto const& b) {
+            return std::equal(a.begin(), a.end(), b.begin(),
+                              [](auto const& x, auto const& y) { return EqualRect(&x.second, &y.second); });
+        };
+        if (sameWindows(requestedSources, candidates)) {
+            bool rectsMatch = sameRects(requestedSources, candidates);
+            if (sourceWorkPending) {
+                if (!rectsMatch) {
+                    requestedSources = candidates;
+                    sourceUpdatePending = true;
+                }
+                return;
             }
-            return;
+            bool compositorOk = !compositor || !compositorProcess || compositor == compositorProcess;
+            bool geometryOk = !geometryVisual || (geometrySource && !geometrySource->closed);
+            if (rectsMatch && compositorOk && geometryOk && sources.size() == candidates.size()) {
+                auto now = std::chrono::steady_clock::now();
+                bool liveMatch = true;
+                for (size_t i = 0; i < sources.size(); ++i) {
+                    auto const& src = *sources[i];
+                    if (src.window != candidates[i].first || !EqualRect(&src.rect, &candidates[i].second) ||
+                        src.closed || StaleLocked(src, now)) {
+                        liveMatch = false;
+                        break;
+                    }
+                }
+                if (liveMatch) return;
+            }
         }
         requestedSources=candidates;
         ++sourceRevision;
         sourceUpdatePending=true;
         if (!sourceWork) {
-            // Like presentWork, the raw owner stays alive until Stop drains it.
             sourceWork=CreateThreadpoolWork([](PTP_CALLBACK_INSTANCE,void* raw,PTP_WORK) {
                 ActiveScope active;
                 auto renderer=static_cast<LiquidRenderer*>(raw);
@@ -8643,7 +8906,7 @@ float4 ps(VertexOutput input) : SV_Target {
                         parked.push_back(source);
                     } else removed.push_back(source);
                 }
-                sources = next;
+                sources = std::move(next);
                 for (auto const& source : added)
                     source->active.store(true, std::memory_order_release);
                 std::erase_if(parked, [&](auto const& source) {
@@ -8655,7 +8918,10 @@ float4 ps(VertexOutput input) : SV_Target {
                     removed.push_back(parked.front());
                     parked.erase(parked.begin());
                 }
-                if (changed) SchedulePresentLocked();
+                if (changed) {
+                    compositeDirty = true;
+                    SchedulePresentLocked();
+                }
                 committed = true;
             }
         }
@@ -8675,6 +8941,7 @@ float4 ps(VertexOutput input) : SV_Target {
                 auto found = std::find(sources.begin(), sources.end(), source);
                 if (found != sources.end()) {
                     sources.erase(found);
+                    compositeDirty = true;
                     SchedulePresentLocked();
                 }
             }
@@ -8696,6 +8963,7 @@ float4 ps(VertexOutput input) : SV_Target {
             winrt::check_hresult(access->GetInterface(__uuidof(ID3D11Texture2D), texture.put_void()));
             D3D11_TEXTURE2D_DESC desc{}; texture->GetDesc(&desc);
             if (desc.Width < 8 || desc.Height < 2) { frame.Close(); return; }
+            std::unique_lock renderLock(renderMutex);
             std::unique_lock lock(mutex);
             if (!running || geometrySource != source || !source->active) { frame.Close(); return; }
             if (!geometryReadback) {
@@ -8709,17 +8977,16 @@ float4 ps(VertexOutput input) : SV_Target {
                 if (!source->readbackReady) winrt::throw_last_error();
             }
             context->CopyResource(geometryReadback.get(), texture.get());
-            // The source callback lock serializes readbacks and teardown. Let
-            // layout, pointer updates and presentation proceed while the GPU
-            // finishes this copy; never wait for it with the renderer lock held.
             D3D11_MAPPED_SUBRESOURCE map{};
             auto completion = context.as<ID3D11DeviceContext3>();
             for (;;) {
                 completion->Flush1(D3D11_CONTEXT_TYPE_ALL, source->readbackReady.get());
                 lock.unlock();
+                renderLock.unlock();
                 DWORD waited = WaitForSingleObject(source->readbackReady.get(), 1000);
                 if (waited == WAIT_FAILED) winrt::throw_last_error();
                 if (waited != WAIT_OBJECT_0) winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+                renderLock.lock();
                 lock.lock();
                 if (!running || geometrySource != source || !source->active) { frame.Close(); return; }
                 HRESULT mapped = context->Map(
@@ -8852,6 +9119,7 @@ float4 ps(VertexOutput input) : SV_Target {
             source->latest.get(), 0, 0, 0, 0, texture, 0, &box);
         source->latestTexels = copied;
         source->lastFrame = std::chrono::steady_clock::now();
+        compositeDirty = true;
         return true;
     }
 
@@ -8892,6 +9160,7 @@ float4 ps(VertexOutput input) : SV_Target {
                 auto itemSize = source->item.Size();
                 if (itemSize.Width > 0 && itemSize.Height > 0) targetSize = itemSize;
             }
+            std::lock_guard renderLock(renderMutex);
             std::lock_guard lock(mutex);
             if (!running ||
                 !source->active.load(std::memory_order_acquire) ||
@@ -8938,150 +9207,264 @@ float4 ps(VertexOutput input) : SV_Target {
         }
     }
 
-    void RenderLocked() {
+    void RenderLocked() { RenderCore(nullptr); }
+
+    void RenderCore(std::unique_lock<std::timed_mutex>* stateLock) {
         if (!running || !composite || !swapChain || width == 0 || height == 0)
             return;
         TakeDeferredOriginLocked();
         pendingPresent = false;
-        CommitMotionObservationLocked(std::chrono::steady_clock::now());
-        float clear[]{0, 0, 0, 0};
-        float native[]{lens.bodyMaterialTint[0],lens.bodyMaterialTint[1],lens.bodyMaterialTint[2],1};
-        context->ClearRenderTargetView(compositeTarget.get(), lens.bodyMode != float(BodyMode::Taskbar) ? native : clear);
-        int taskbarWidth = taskbarRect.right - taskbarRect.left;
-        int taskbarHeight = taskbarRect.bottom - taskbarRect.top;
+        auto now = std::chrono::steady_clock::now();
+        CommitMotionObservationLocked(now);
+        RECT snapRect = taskbarRect;
+        int taskbarWidth = snapRect.right - snapRect.left;
+        int taskbarHeight = snapRect.bottom - snapRect.top;
         if (taskbarWidth <= 0 || taskbarHeight <= 0) return;
-        auto compositeRenderTarget = compositeTarget.get();
+
+        UINT snapWidth = width, snapHeight = height;
+        UINT snapBlurWidth = blurWidth, snapBlurHeight = blurHeight;
+        LensConstants snapLens = lens;
+        bool needComposite = compositeDirty ||
+                             !EqualRect(&cachedCompositeRect, &snapRect) ||
+                             cachedCompositeBodyMode != snapLens.bodyMode ||
+                             (snapLens.bodyMode != float(BodyMode::Taskbar) &&
+                              memcmp(cachedCompositeTint, snapLens.bodyMaterialTint, sizeof(float) * 3) != 0);
+        struct CompositeSlice {
+            winrt::com_ptr<ID3D11ShaderResourceView> view;
+            RECT rect, copied;
+            int32_t contentW, contentH;
+        };
+        std::vector<CompositeSlice> slices;
+        if (needComposite) {
+            compositeDirty = false;
+            slices.reserve(sources.size());
+            for (auto iterator = sources.rbegin(); iterator != sources.rend(); ++iterator) {
+                auto const& source = **iterator;
+                if (source.closed || !source.latestView || source.contentSize.Width <= 0 ||
+                    source.contentSize.Height <= 0) continue;
+                slices.push_back({source.latestView, source.rect, source.latestTexels,
+                                  source.contentSize.Width, source.contentSize.Height});
+            }
+        }
+        PollHoverTimingLocked();
+        auto presentLens = PredictedLensLocked(now);
+        if (presentLens.bodyMode != float(BodyMode::Taskbar))
+            presentLens.bodyMode = float(BodyMode::Composed);
+        if (haveCompositorBounds) {
+            for (int axis = 0; axis < 2; ++axis) {
+                presentLens.halfSize[axis] = compositorBounds[axis + 2] * geometryScale / 2;
+                presentLens.center[axis] = compositorBounds[axis] * geometryScale + presentLens.halfSize[axis];
+            }
+            presentLens.radius = std::min({presentLens.radius, presentLens.halfSize[0], presentLens.halfSize[1]});
+            for (size_t i = 0; i < presentLens.lensCount; ++i)
+                if (lensProbes[i].tag && lensProbes[i].tag == sampledLensTags[i]) {
+                    presentLens.lensNativeRects[i][0] = sampledLensX[i][0] * geometryScale;
+                    presentLens.lensRects[i][0] = sampledLensX[i][1] * geometryScale;
+                    presentLens.lensFades[i][0] = 1 - sampledLensOpacity[i];
+                }
+        }
+        StepHoverLocked(presentLens);
+        bool snapPointerShimmer = snapLens.bodyMode == float(BodyMode::Acrylic) && pointerActive && effectsAllowed;
+        float snapPointerX = pointerX, snapPointerY = pointerY;
+        if (snapPointerShimmer) {
+            presentLens.pointerState[0] = snapPointerX;
+            presentLens.pointerState[1] = snapPointerY;
+            presentLens.pointerState[2] = 1.0f;
+        }
+        bool snapMotionActive = motionActive;
+        bool snapEffectsAnimating = effectsAnimating;
+        bool hasLayer = bool(layerChain);
+        LensConstants layer{};
+        UINT snapLayerWidth{}, snapLayerHeight{};
+        float snapLayerRows[2]{};
+        if (hasLayer) {
+            layer = layerLens;
+            layer.bodyMode = presentLens.bodyMode;
+            layer.outputOffset[2] = 1;
+            if (snapPointerShimmer) {
+                layer.pointerState[0] = snapPointerX;
+                layer.pointerState[1] = snapPointerY;
+                layer.pointerState[2] = 1.0f;
+            }
+            for (size_t i = 0; i < layer.lensCount; ++i)
+                for (int axis = 0; axis < 2; ++axis) {
+                    layer.lensRects[i][axis] += layer.outputOffset[axis];
+                    layer.lensNativeRects[i][axis] += layer.outputOffset[axis];
+                }
+            snapLayerWidth = layerWidth;
+            snapLayerHeight = layerHeight;
+            snapLayerRows[0] = layerRows[0];
+            snapLayerRows[1] = layerRows[1];
+        }
+
+        // Release state mutex across GPU submission and Present() so UI threads never stall on D3D11.
+        struct Relock {
+            std::unique_lock<std::timed_mutex>* lock;
+            ~Relock() { if (lock && !lock->owns_lock()) lock->lock(); }
+        } relock{stateLock};
+        if (stateLock) stateLock->unlock();
+
+        float clear[]{0, 0, 0, 0};
         auto sample = sampler.get();
-        auto copyConstantBuffer = copyConstants.get();
+        ID3D11ShaderResourceView* noSource{};
         float blendFactor[4]{};
-        context->OMSetRenderTargets(1, &compositeRenderTarget, nullptr);
-        context->OMSetBlendState(copyBlend.get(), blendFactor, UINT_MAX);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(vertexShader.get(), nullptr, 0);
-        context->PSSetShader(copyPixelShader.get(), nullptr, 0);
         context->PSSetSamplers(0, 1, &sample);
-        context->PSSetConstantBuffers(1, 1, &copyConstantBuffer);
-        for (auto iterator = sources.rbegin(); iterator != sources.rend(); ++iterator) {
-            auto const& source = **iterator;
-            if (source.closed || !source.latestView || source.contentSize.Width <= 0 ||
-                source.contentSize.Height <= 0) continue;
-            int sourceWidth = source.rect.right - source.rect.left;
-            int sourceHeight = source.rect.bottom - source.rect.top;
-            if (sourceWidth <= 0 || sourceHeight <= 0) continue;
-            RECT const& copied = source.latestTexels;
-            RECT validRect{
-                source.rect.left + MulDiv(copied.left, sourceWidth, source.contentSize.Width),
-                source.rect.top + MulDiv(copied.top, sourceHeight, source.contentSize.Height),
-                source.rect.left + MulDiv(copied.right, sourceWidth, source.contentSize.Width),
-                source.rect.top + MulDiv(copied.bottom, sourceHeight, source.contentSize.Height)};
-            RECT intersection{};
-            if (!IntersectRect(&intersection, &validRect, &taskbarRect)) continue;
-            // A growing item can exceed its old pool for one frame. Clip the
-            // unavailable area instead of stretching the valid subrectangle.
-            int copiedWidth = copied.right - copied.left;
-            int copiedHeight = copied.bottom - copied.top;
-            float inverseWidth = float(source.contentSize.Width) /
-                                 (sourceWidth * float(copiedWidth));
-            float inverseHeight = float(source.contentSize.Height) /
-                                  (sourceHeight * float(copiedHeight));
-            CopyConstants copy{};
-            copy.offset[0] = (intersection.left - source.rect.left) * inverseWidth -
-                             float(copied.left) / copiedWidth;
-            copy.offset[1] = (intersection.top - source.rect.top) * inverseHeight -
-                             float(copied.top) / copiedHeight;
-            copy.scale[0] = (intersection.right - intersection.left) * inverseWidth;
-            copy.scale[1] = (intersection.bottom - intersection.top) * inverseHeight;
-            context->UpdateSubresource(
-                copyConstants.get(), 0, nullptr, &copy, 0, 0);
-            D3D11_VIEWPORT sourceViewport{
-                float(intersection.left - taskbarRect.left) * width / taskbarWidth,
-                float(intersection.top - taskbarRect.top) * height / taskbarHeight,
-                float(intersection.right - intersection.left) * width / taskbarWidth,
-                float(intersection.bottom - intersection.top) * height / taskbarHeight,
-                0, 1};
-            context->RSSetViewports(1, &sourceViewport);
-            auto sourceView = source.latestView.get();
-            context->PSSetShaderResources(0, 1, &sourceView);
-            context->Draw(3, 0);
-        }
-        ID3D11ShaderResourceView* noSource{};
-        context->PSSetShaderResources(0, 1, &noSource);
-        context->OMSetBlendState(nullptr, blendFactor, UINT_MAX);
 
-        D3D11_VIEWPORT full{0,0,float(width),float(height),0,1};
-        auto drawGlass = [&](ID3D11RenderTargetView* target, LensConstants parameters,
-                              ID3D11ShaderResourceView* sharp,
-                              ID3D11ShaderResourceView* blurred, D3D11_VIEWPORT const& viewport) {
-            parameters.imageSize[0]=float(width); parameters.imageSize[1]=float(height);
-            parameters.compositorClip=taskbar!=nullptr;
-            context->UpdateSubresource(constants.get(),0,nullptr,&parameters,0,0);
-            auto buffer=constants.get();
-            ID3D11ShaderResourceView* inputs[]{sharp,blurred};
-            context->OMSetRenderTargets(1,&target,nullptr);
-            context->RSSetViewports(1,&viewport);
-            context->VSSetShader(vertexShader.get(),nullptr,0);
-            context->PSSetShader(pixelShader.get(),nullptr,0);
-            context->PSSetShaderResources(0,2,inputs);
-            context->PSSetSamplers(0,1,&sample);
-            context->PSSetConstantBuffers(0,1,&buffer);
-            context->Draw(3,0);
+        if (needComposite) {
+            float native[]{snapLens.bodyMaterialTint[0], snapLens.bodyMaterialTint[1], snapLens.bodyMaterialTint[2], 1};
+            context->ClearRenderTargetView(compositeTarget.get(),
+                                           snapLens.bodyMode != float(BodyMode::Taskbar) ? native : clear);
+            auto compositeRenderTarget = compositeTarget.get();
+            auto copyConstantBuffer = copyConstants.get();
+            context->OMSetRenderTargets(1, &compositeRenderTarget, nullptr);
+            context->OMSetBlendState(copyBlend.get(), blendFactor, UINT_MAX);
+            context->PSSetShader(copyPixelShader.get(), nullptr, 0);
+            context->PSSetConstantBuffers(1, 1, &copyConstantBuffer);
+            for (auto const& slice : slices) {
+                int sourceWidth = slice.rect.right - slice.rect.left;
+                int sourceHeight = slice.rect.bottom - slice.rect.top;
+                if (sourceWidth <= 0 || sourceHeight <= 0) continue;
+                RECT const& copied = slice.copied;
+                RECT validRect{
+                    slice.rect.left + MulDiv(copied.left, sourceWidth, slice.contentW),
+                    slice.rect.top + MulDiv(copied.top, sourceHeight, slice.contentH),
+                    slice.rect.left + MulDiv(copied.right, sourceWidth, slice.contentW),
+                    slice.rect.top + MulDiv(copied.bottom, sourceHeight, slice.contentH)};
+                RECT intersection{};
+                if (!IntersectRect(&intersection, &validRect, &snapRect)) continue;
+                // A growing item can exceed its old pool for one frame. Clip the
+                // unavailable area instead of stretching the valid subrectangle.
+                int copiedWidth = copied.right - copied.left;
+                int copiedHeight = copied.bottom - copied.top;
+                float inverseWidth = float(slice.contentW) / (sourceWidth * float(copiedWidth));
+                float inverseHeight = float(slice.contentH) / (sourceHeight * float(copiedHeight));
+                CopyConstants copy{};
+                copy.offset[0] = (intersection.left - slice.rect.left) * inverseWidth - float(copied.left) / copiedWidth;
+                copy.offset[1] = (intersection.top - slice.rect.top) * inverseHeight - float(copied.top) / copiedHeight;
+                copy.scale[0] = (intersection.right - intersection.left) * inverseWidth;
+                copy.scale[1] = (intersection.bottom - intersection.top) * inverseHeight;
+                context->UpdateSubresource(copyConstants.get(), 0, nullptr, &copy, 0, 0);
+                D3D11_VIEWPORT sourceViewport{
+                    float(intersection.left - snapRect.left) * snapWidth / taskbarWidth,
+                    float(intersection.top - snapRect.top) * snapHeight / taskbarHeight,
+                    float(intersection.right - intersection.left) * snapWidth / taskbarWidth,
+                    float(intersection.bottom - intersection.top) * snapHeight / taskbarHeight,
+                    0, 1};
+                context->RSSetViewports(1, &sourceViewport);
+                auto sourceView = slice.view.get();
+                context->PSSetShaderResources(0, 1, &sourceView);
+                context->Draw(3, 0);
+            }
+            context->PSSetShaderResources(0, 1, &noSource);
+            context->OMSetBlendState(nullptr, blendFactor, UINT_MAX);
+            cachedCompositeRect = snapRect;
+            cachedCompositeBodyMode = snapLens.bodyMode;
+            std::copy_n(snapLens.bodyMaterialTint, 3, cachedCompositeTint);
+            bodyDirty = true;
+            blurDirty = true;
+        }
+
+        D3D11_VIEWPORT full{0, 0, float(snapWidth), float(snapHeight), 0, 1};
+        auto drawGlass = [&](ID3D11RenderTargetView* target, LensConstants& parameters,
+                             ID3D11ShaderResourceView* sharp,
+                             ID3D11ShaderResourceView* blurred, D3D11_VIEWPORT const& viewport) {
+            parameters.imageSize[0] = float(snapWidth);
+            parameters.imageSize[1] = float(snapHeight);
+            parameters.compositorClip = taskbar != nullptr;
+            parameters.optics.padding1 = std::cos(parameters.optics.lightAngle);
+            parameters.optics.padding2 = std::sin(parameters.optics.lightAngle);
+            context->UpdateSubresource(constants.get(), 0, nullptr, &parameters, 0, 0);
+            auto buffer = constants.get();
+            ID3D11ShaderResourceView* inputs[]{sharp, blurred};
+            context->OMSetRenderTargets(1, &target, nullptr);
+            context->RSSetViewports(1, &viewport);
+            context->PSSetShader(pixelShader.get(), nullptr, 0);
+            context->PSSetShaderResources(0, 2, inputs);
+            context->PSSetConstantBuffers(0, 1, &buffer);
+            context->Draw(3, 0);
             ID3D11ShaderResourceView* empty[2]{};
-            context->PSSetShaderResources(0,2,empty);
-            context->OMSetRenderTargets(0,nullptr,nullptr);
+            context->PSSetShaderResources(0, 2, empty);
+            context->OMSetRenderTargets(0, nullptr, nullptr);
         };
-        auto blurBackdrop = [&](ID3D11ShaderResourceView* input, float strength, int resultIndex) -> ID3D11ShaderResourceView* {
-            if (strength <= 0.001f) return input;
-            // GPU adaptation of bfraboni/FastGaussianBlur (MIT): approximate a
-            // Gaussian with three horizontal and three vertical box passes.
-            // https://github.com/bfraboni/FastGaussianBlur
+        auto blurBackdrop = [&](ID3D11ShaderResourceView* input, float strength) -> int {
+            if (strength <= 0.001f) return -1;
             int radii[3];
             FastGaussianBoxRadii(strength * 12, radii);
+            if (radii[0] <= 0 && radii[1] <= 0 && radii[2] <= 0) return -1;
             context->PSSetShader(boxBlurPixelShader.get(), nullptr, 0);
             auto blurConstantBuffer = blurConstants.get();
             context->PSSetConstantBuffers(2, 1, &blurConstantBuffer);
             D3D11_VIEWPORT blurViewport{
-                0, 0, static_cast<float>(blurWidth),
-                static_cast<float>(blurHeight), 0, 1};
+                0, 0, static_cast<float>(snapBlurWidth),
+                static_cast<float>(snapBlurHeight), 0, 1};
             context->RSSetViewports(1, &blurViewport);
+            ID3D11ShaderResourceView* current = input;
+            int resultSlot = -1;
+            int nextSlot = 0;
             for (int pass = 0; pass < 6; ++pass) {
-                int targetIndex = pass % 2 ? resultIndex : 0;
-                auto target = blurTargets[targetIndex].get();
-                auto source = pass == 0 ? input
-                                        : blurViews[targetIndex ? 0 : resultIndex].get();
+                int radius = radii[pass % 3];
+                if (radius <= 0) continue;
+                auto target = blurTargets[nextSlot].get();
                 BlurConstants blur{};
                 blur.step[pass < 3 ? 0 : 1] =
-                    1.0f / (pass < 3 ? blurWidth : blurHeight);
-                blur.radius = radii[pass % 3];
-                context->UpdateSubresource(
-                    blurConstants.get(), 0, nullptr, &blur, 0, 0);
+                    1.0f / (pass < 3 ? snapBlurWidth : snapBlurHeight);
+                blur.radius = radius;
+                context->UpdateSubresource(blurConstants.get(), 0, nullptr, &blur, 0, 0);
                 context->OMSetRenderTargets(1, &target, nullptr);
-                context->PSSetShaderResources(0, 1, &source);
+                context->PSSetShaderResources(0, 1, &current);
                 context->Draw(3, 0);
                 context->PSSetShaderResources(0, 1, &noSource);
+                resultSlot = nextSlot;
+                current = blurViews[nextSlot].get();
+                nextSlot = 1 - nextSlot;
             }
-            return blurViews[resultIndex].get();
+            return resultSlot;
         };
-        ID3D11ShaderResourceView* panelInput=compositeView.get();
-        auto effectsLens = lens;
-        UpdateEffectsLocked(effectsLens);
-        if (lens.bodyMode != float(BodyMode::Taskbar)) {
-            auto bodyLens=effectsLens;
-            bodyLens.lensCount=0; // Body first; no panels can feed back into it.
-            context->ClearRenderTargetView(renderedBodyTarget.get(),clear);
-            drawGlass(renderedBodyTarget.get(),bodyLens,compositeView.get(),compositeView.get(),full);
-            panelInput=renderedBodyView.get();
+
+        ID3D11ShaderResourceView* panelInput = compositeView.get();
+        if (snapLens.bodyMode != float(BodyMode::Taskbar)) {
+            auto bodyLens = snapLens;
+            bodyLens.lensCount = 0;
+            bool needBody = bodyDirty || !renderedBodyView || !SameLensInput(cachedBodyLens, bodyLens);
+            if (needBody) {
+                if (!renderedBody || !renderedBodyTarget || !renderedBodyView) {
+                    D3D11_TEXTURE2D_DESC bodyDescription{};
+                    composite->GetDesc(&bodyDescription);
+                    HRESULT bodyHr = device->CreateTexture2D(&bodyDescription, nullptr, renderedBody.put());
+                    if (SUCCEEDED(bodyHr))
+                        bodyHr = device->CreateRenderTargetView(renderedBody.get(), nullptr, renderedBodyTarget.put());
+                    if (SUCCEEDED(bodyHr))
+                        bodyHr = device->CreateShaderResourceView(renderedBody.get(), nullptr, renderedBodyView.put());
+                    if (FAILED(bodyHr)) {
+                        HRESULT removed = device->GetDeviceRemovedReason();
+                        failure = FAILED(removed) ? removed : bodyHr;
+                        return;
+                    }
+                }
+                LensConstants bodyDraw = bodyLens;
+                drawGlass(renderedBodyTarget.get(), bodyDraw, compositeView.get(), compositeView.get(), full);
+                cachedBodyLens = bodyLens;
+                bodyDirty = false;
+                blurDirty = true;
+            }
+            panelInput = renderedBodyView.get();
         }
-        auto blurredView=blurBackdrop(panelInput,lens.optics.blur,1);
+        if (blurDirty || std::abs(cachedBlurStrength - snapLens.optics.blur) > 1e-5f) {
+            blurOutputSlot = blurBackdrop(panelInput, snapLens.optics.blur);
+            cachedBlurStrength = snapLens.optics.blur;
+            blurDirty = false;
+        }
+        ID3D11ShaderResourceView* blurredView = blurOutputSlot < 0 ? panelInput : blurViews[blurOutputSlot].get();
 
         HRESULT hr = S_OK;
         if (!backBuffer || !backTarget) {
             winrt::com_ptr<ID3D11Texture2D> newBackBuffer;
             winrt::com_ptr<ID3D11RenderTargetView> newBackTarget;
-            hr = swapChain->GetBuffer(
-                0, __uuidof(ID3D11Texture2D), newBackBuffer.put_void());
+            hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), newBackBuffer.put_void());
             if (SUCCEEDED(hr))
-                hr = device->CreateRenderTargetView(
-                    newBackBuffer.get(), nullptr, newBackTarget.put());
+                hr = device->CreateRenderTargetView(newBackBuffer.get(), nullptr, newBackTarget.put());
             if (FAILED(hr)) {
                 failure = hr;
                 return;
@@ -9089,57 +9472,124 @@ float4 ps(VertexOutput input) : SV_Target {
             backBuffer = std::move(newBackBuffer);
             backTarget = std::move(newBackTarget);
         }
-        context->ClearRenderTargetView(backTarget.get(), clear);
-        auto presentLens = PredictedLensLocked(
-            std::chrono::steady_clock::now());
-        std::copy_n(effectsLens.fluidPointer, 4, presentLens.fluidPointer);
-        std::copy_n(effectsLens.glintClock, 4, presentLens.glintClock);
-        if (presentLens.bodyMode != float(BodyMode::Taskbar))
-            presentLens.bodyMode=float(BodyMode::Composed); // Compose panels over the completed body, without shading it twice.
-        if (haveCompositorBounds) {
-            for (int axis=0; axis<2; ++axis) {
-                presentLens.halfSize[axis] = compositorBounds[axis+2] * geometryScale / 2;
-                presentLens.center[axis] = compositorBounds[axis] * geometryScale + presentLens.halfSize[axis];
-            }
-            presentLens.radius = std::min({presentLens.radius, presentLens.halfSize[0], presentLens.halfSize[1]});
-            for (size_t i=0;i<presentLens.lensCount;++i)
-                if (lensProbes[i].tag && lensProbes[i].tag == sampledLensTags[i]) {
-                    presentLens.lensNativeRects[i][0] = sampledLensX[i][0]*geometryScale;
-                    presentLens.lensRects[i][0] = sampledLensX[i][1]*geometryScale;
-                    presentLens.lensFades[i][0] = 1 - sampledLensOpacity[i];
+        bool canBakeDock = presentLens.bodyMode == float(BodyMode::Taskbar) &&
+                           !snapMotionActive && !snapEffectsAnimating &&
+                           !HasVisibleLens(presentLens) &&
+                           presentLens.outputOffset[0] == 0 && presentLens.outputOffset[1] == 0 &&
+                           presentLens.outputOffset[2] == 0;
+        bool drewBaked = false;
+        if (canBakeDock && bakeDockPixelShader && bakedDockPixelShader) {
+            auto key = MakeDockMapKey(presentLens, snapWidth, snapHeight, taskbar != nullptr);
+            bool ready = dockMapValid && dockMapViews[0] && dockMapViews[1] && SameDockMapKey(cachedDockMapKey, key);
+            if (!ready && dockMapCandidateValid && SameDockMapKey(candidateDockMapKey, key)) {
+                bool allocated = dockMapViews[0] && dockMapViews[1] && dockMapTargets[0] && dockMapTargets[1];
+                if (!allocated) {
+                    D3D11_TEXTURE2D_DESC mapDesc{};
+                    mapDesc.Width = snapWidth;
+                    mapDesc.Height = snapHeight;
+                    mapDesc.MipLevels = 1;
+                    mapDesc.ArraySize = 1;
+                    mapDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                    mapDesc.SampleDesc.Count = 1;
+                    mapDesc.Usage = D3D11_USAGE_DEFAULT;
+                    mapDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                    allocated = true;
+                    for (int i = 0; i < 2 && allocated; ++i) {
+                        HRESULT mapHr = device->CreateTexture2D(&mapDesc, nullptr, dockMapTextures[i].put());
+                        if (SUCCEEDED(mapHr))
+                            mapHr = device->CreateRenderTargetView(dockMapTextures[i].get(), nullptr, dockMapTargets[i].put());
+                        if (SUCCEEDED(mapHr))
+                            mapHr = device->CreateShaderResourceView(dockMapTextures[i].get(), nullptr, dockMapViews[i].put());
+                        if (FAILED(mapHr)) allocated = false;
+                    }
+                    if (!allocated) {
+                        for (int i = 0; i < 2; ++i) {
+                            dockMapViews[i] = nullptr;
+                            dockMapTargets[i] = nullptr;
+                            dockMapTextures[i] = nullptr;
+                        }
+                    }
                 }
-        }
-        StepHoverLocked(presentLens);
-        drawGlass(backTarget.get(),presentLens,panelInput,blurredView,full);
-        // Visibility can change after the latency wait. Never block with the
-        // renderer mutex held while the UI thread is minimizing or closing it.
-        hr = swapChain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
-        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) pendingPresent = true;
-        else if (FAILED(hr)) failure = hr;
-        if (!layerChain || FAILED(failure)) return;
-        if (!layerTarget) {
-            winrt::com_ptr<ID3D11Texture2D> buffer;
-            hr = layerChain->GetBuffer(0, __uuidof(ID3D11Texture2D), buffer.put_void());
-            if (SUCCEEDED(hr)) hr = device->CreateRenderTargetView(buffer.get(), nullptr, layerTarget.put());
-            if (FAILED(hr)) { failure = hr; return; }
-        }
-        context->ClearRenderTargetView(layerTarget.get(), clear);
-        // The shader works in backdrop pixels, so the lenses take the offset ps adds to each output pixel.
-        auto layer = layerLens;
-        layer.bodyMode = presentLens.bodyMode;
-        std::copy_n(effectsLens.fluidPointer, 4, layer.fluidPointer);
-        std::copy_n(effectsLens.glintClock, 4, layer.glintClock);
-        layer.outputOffset[2] = 1;
-        for (size_t i = 0; i < layer.lensCount; ++i)
-            for (int axis = 0; axis < 2; ++axis) {
-                layer.lensRects[i][axis] += layer.outputOffset[axis];
-                layer.lensNativeRects[i][axis] += layer.outputOffset[axis];
+                if (allocated) {
+                    presentLens.imageSize[0] = float(snapWidth);
+                    presentLens.imageSize[1] = float(snapHeight);
+                    presentLens.compositorClip = taskbar != nullptr;
+                    presentLens.optics.padding1 = std::cos(presentLens.optics.lightAngle);
+                    presentLens.optics.padding2 = std::sin(presentLens.optics.lightAngle);
+                    context->UpdateSubresource(constants.get(), 0, nullptr, &presentLens, 0, 0);
+                    auto buffer = constants.get();
+                    ID3D11RenderTargetView* mapRtvs[2]{dockMapTargets[0].get(), dockMapTargets[1].get()};
+                    context->OMSetBlendState(nullptr, blendFactor, UINT_MAX);
+                    context->OMSetRenderTargets(2, mapRtvs, nullptr);
+                    context->RSSetViewports(1, &full);
+                    context->PSSetShader(bakeDockPixelShader.get(), nullptr, 0);
+                    context->PSSetConstantBuffers(0, 1, &buffer);
+                    context->Draw(3, 0);
+                    ID3D11RenderTargetView* noRtvs[2]{};
+                    context->OMSetRenderTargets(2, noRtvs, nullptr);
+                    cachedDockMapKey = key;
+                    dockMapValid = true;
+                    ++dockMapBakes;
+                    ready = true;
+                }
             }
-        drawGlass(layerTarget.get(), layer, panelInput, blurredView,
-                  {0, layerRows[0], float(layerWidth), layerRows[1] - layerRows[0], 0, 1});
-        hr = layerChain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
-        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) pendingPresent = true;
-        else if (FAILED(hr)) failure = hr;
+            if (ready) {
+                presentLens.imageSize[0] = float(snapWidth);
+                presentLens.imageSize[1] = float(snapHeight);
+                presentLens.compositorClip = taskbar != nullptr;
+                presentLens.optics.padding1 = std::cos(presentLens.optics.lightAngle);
+                presentLens.optics.padding2 = std::sin(presentLens.optics.lightAngle);
+                context->UpdateSubresource(constants.get(), 0, nullptr, &presentLens, 0, 0);
+                auto buffer = constants.get();
+                ID3D11ShaderResourceView* inputs[4]{
+                    panelInput, blurredView, dockMapViews[0].get(), dockMapViews[1].get()};
+                auto target = backTarget.get();
+                context->OMSetRenderTargets(1, &target, nullptr);
+                context->RSSetViewports(1, &full);
+                context->PSSetShader(bakedDockPixelShader.get(), nullptr, 0);
+                context->PSSetShaderResources(0, 4, inputs);
+                context->PSSetConstantBuffers(0, 1, &buffer);
+                context->Draw(3, 0);
+                ID3D11ShaderResourceView* empty[4]{};
+                context->PSSetShaderResources(0, 4, empty);
+                context->OMSetRenderTargets(0, nullptr, nullptr);
+                ++dockMapHits;
+                drewBaked = true;
+            } else {
+                candidateDockMapKey = key;
+                dockMapCandidateValid = true;
+                dockMapValid = false;
+            }
+        }
+        if (!drewBaked)
+            drawGlass(backTarget.get(), presentLens, panelInput, blurredView, full);
+        hr = swapChain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
+        bool stillDrawing = hr == DXGI_ERROR_WAS_STILL_DRAWING;
+        HRESULT failedHr = (!stillDrawing && FAILED(hr)) ? hr : S_OK;
+        if (SUCCEEDED(hr)) presentedOnce.store(true, std::memory_order_release);
+
+        if (hasLayer && SUCCEEDED(failedHr)) {
+            if (!layerTarget) {
+                winrt::com_ptr<ID3D11Texture2D> buffer;
+                hr = layerChain->GetBuffer(0, __uuidof(ID3D11Texture2D), buffer.put_void());
+                if (SUCCEEDED(hr)) hr = device->CreateRenderTargetView(buffer.get(), nullptr, layerTarget.put());
+                if (FAILED(hr)) failedHr = hr;
+            }
+            if (SUCCEEDED(failedHr)) {
+                context->ClearRenderTargetView(layerTarget.get(), clear);
+                float top = std::clamp(snapLayerRows[0], 0.0f, float(snapLayerHeight));
+                float bottom = std::clamp(snapLayerRows[1], top, float(snapLayerHeight));
+                if (bottom > top && layer.lensCount > 0)
+                    drawGlass(layerTarget.get(), layer, panelInput, blurredView,
+                              {0, top, float(snapLayerWidth), bottom - top, 0, 1});
+                hr = layerChain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
+                if (hr == DXGI_ERROR_WAS_STILL_DRAWING) stillDrawing = true;
+                else if (FAILED(hr)) failedHr = hr;
+            }
+        }
+        if (stateLock) stateLock->lock();
+        if (stillDrawing) pendingPresent = true;
+        if (FAILED(failedHr)) failure = failedHr;
     }
 
     struct Teardown {
@@ -9217,9 +9667,9 @@ float4 ps(VertexOutput input) : SV_Target {
         for (auto const& source : taken.sources) source->active.store(false, std::memory_order_release);
         taken.sourceWork.reset(std::exchange(sourceWork, nullptr));
         taken.presentWork.reset(std::exchange(presentWork, nullptr));
-        taken.presentContext.reset(std::exchange(presentWorkContext, nullptr));
-        taken.waitable.attach(std::exchange(frameLatencyWaitable, nullptr));
-        taken.timer.attach(std::exchange(presentTimer, nullptr));
+        taken.presentContext = std::move(presentWorkContext);
+        taken.waitable = std::move(frameLatencyWaitable);
+        taken.timer = std::move(presentTimer);
         return taken;
     }
 
@@ -9245,8 +9695,6 @@ float4 ps(VertexOutput input) : SV_Target {
         Retire(std::move(taken));
     }
 
-    // The longest healthy hold on `mutex` is one RenderLocked. A longer hold is a D3D
-    // call stuck behind the device lock, which Stop must not wait out.
     static constexpr std::chrono::milliseconds kStopLockBudget{20};
 
     void Stop() {
@@ -9265,7 +9713,6 @@ float4 ps(VertexOutput input) : SV_Target {
         std::unique_lock lock(mutex, kStopLockBudget);
         if (!lock || !running || FAILED(failure)) return false;
         pointerActive = false;
-        velocityX = velocityY = 0;
         return true;
     }
 };
@@ -9275,10 +9722,9 @@ void ApplyBorder(LiquidRenderer::LensConstants& lens, DockBorder border, float s
     lens.border[1] = border.color.G / 255.0f;
     lens.border[2] = border.color.B / 255.0f;
     lens.border[3] = border.color.A / 255.0f;
-    lens.borderWidth[0] = border.width * scale;
+    lens.borderWidth = border.width * scale;
 }
 
-// Packs the outline's polygons in pixels. The hull itself packs nothing, so the shader keeps the hull's own distance.
 void ApplyDockShape(LiquidRenderer::LensConstants& lens, DockOutline const& outline, float scale) {
     if (HullOnly(outline)) return;
     lens.dockShape[0] = 1;
@@ -9302,9 +9748,6 @@ void ApplyDockShape(LiquidRenderer::LensConstants& lens, DockOutline const& outl
     }
 }
 
-// The dock's part of the lens constants: its box and corner radius in the taskbar's DIP, its outline, border and optics,
-// packed in pixels at `scale`. The live stage, the preview and the harness pack the dock through here; each caller
-// appends its button lenses afterwards.
 LiquidRenderer::LensConstants DockLens(double left, double top, double width, double height, double radius,
                                        DockOutline const& outline, DockBorder border, LiquidSettings optics,
                                        double scale) {
@@ -9318,15 +9761,12 @@ LiquidRenderer::LensConstants DockLens(double left, double top, double width, do
     ScaleLiquidSettings(lens.optics, float(scale));
     ApplyBorder(lens, border, float(scale));
     ApplyDockShape(lens, outline, float(scale));
-    // What the dock's button lenses share. The shader reads these only once a lens exists.
     lens.lensRefraction = lens.optics.refraction * .78f;
     lens.alertTintOpacity = .22f;
     lens.lensBlend = .72f;
     return lens;
 }
 
-// The one writer of the per-lens arrays: the lens is the intersection of its native rounded rectangle and its clip,
-// drawn with these shape parameters and tint, faded by `fade` (0 visible, 1 gone).
 uint32_t StoreLens(LiquidRenderer::LensConstants& lens, float4 nativeRect, float4 clipRect, float4 radii, float4 shape,
                    float4 tint, float fade) {
     auto index = lens.lensCount++;
@@ -9342,9 +9782,6 @@ uint32_t StoreLens(LiquidRenderer::LensConstants& lens, float4 nativeRect, float
     return index;
 }
 
-// No caller until the hover lens (Phase 3): the live packing (AppendPlateLens) routes through here with measured
-// device-pixel rectangles; the preview packs no button lens. Appearance decisions happen before packing; this function
-// never changes a XAML element.
 uint32_t AppendButtonLens(LiquidRenderer::LensConstants& lens,
                           float4 nativeRect,float4 clipRect,float4 radii,float3 shape,
                           bool attention,double opacity) {
@@ -9358,8 +9795,6 @@ GlassPointerBinding::GlassPointerBinding(UIElement const& element, FrameworkElem
                                         std::shared_ptr<LiquidRenderer> const& renderer)
     : source(element) {
     auto weakElement = winrt::make_weak(reference);
-    // The exit keeps its position (the glint and the blob settle where the pointer left) but never counts as present:
-    // an exit raised from the window's mouse-leave reports the last position inside, which would hold the highlight.
     auto track = [weakElement, weak = std::weak_ptr<LiquidRenderer>(renderer)](bool exit) {
         return winrt::box_value(Input::PointerEventHandler([weakElement, weak, exit]
             (auto const&, Input::PointerRoutedEventArgs const& args) {
@@ -9387,8 +9822,6 @@ GlassPointerBinding::GlassPointerBinding(UIElement const& element, FrameworkElem
     source.AddHandler(UIElement::PointerCanceledEvent(), cancelled, true);
 }
 
-// A change of the pointer's presence asks for one item-state refresh of the highlighted owner, which recommits the
-// highlight (shown and covering, or fading with the plate's own fill back).
 DockPointerBinding::DockPointerBinding(UIElement const& element, HWND taskbar) : source(element) {
     auto find = [taskbar]() -> Root* {
         auto root = std::find_if(g_roots.begin(), g_roots.end(),
@@ -9417,7 +9850,6 @@ bool HighContrastActive();
 
 void BuildPreviewBackdrop(EditorPreview& preview) {
     preview.pixels.resize(preview.width * preview.height);
-    // A fixed, contrasting sample makes refraction/blur comparable between edits.
     for (int y = 0; y < preview.height; ++y) {
         for (int x = 0; x < preview.width; ++x) {
             double t = double(x) / preview.width;
@@ -9483,8 +9915,6 @@ Media::Imaging::WriteableBitmap PreviewAppIcon(IWICImagingFactory* factory, PCWS
     return bitmap;
 }
 
-// The HWND region only limits hit testing. Pad it beyond the visible contour so
-// its integer coordinates never cut off the shader's antialiased edge pixels.
 void UpdateEditorWindowShape(SettingsEditor& editor, UINT width, UINT height, float radius) {
     radius = std::min(radius, std::min(width, height) / 2.0f);
     if (editor.windowShapeSize.cx == LONG(width) && editor.windowShapeSize.cy == LONG(height) &&
@@ -9511,7 +9941,6 @@ void UpdateEditorWindowShape(SettingsEditor& editor, UINT width, UINT height, fl
         if (region) DeleteObject(region);
         winrt::throw_last_error();
     }
-    // Windows owns the region after a successful SetWindowRgn.
     editor.windowShapeSize = {LONG(width), LONG(height)};
     editor.windowShapeRadius = radius;
 }
@@ -9570,10 +9999,6 @@ void RefreshEditorBackdropSources(SettingsEditor& editor) noexcept {
     }
 }
 
-// The editor's 250 ms tick, alive for the window: the window set behind the glass (a z-order change or a cloak raises
-// no hook), the renderers' health (a compositor restart or a closed capture is re-sourced; a lost device takes the
-// solid fallback through the pass), and the preview's adaptive text sample. The lens list itself is rebuilt only by
-// the events that change it: layout, scroll, hover, caption, motion, a move, the theme.
 void EditorSamplerTick(SettingsEditor& editor) noexcept {
     try {
         if (editor.desktopRenderer) {
@@ -9584,7 +10009,7 @@ void EditorSamplerTick(SettingsEditor& editor) noexcept {
         if (editor.backgroundRenderer) editor.backgroundRenderer->UpdateSources();
         if ((editor.desktopRenderer && FAILED(editor.desktopRenderer->Failure())) ||
             (editor.backgroundRenderer && FAILED(editor.backgroundRenderer->Failure())))
-            UpdateEditorSurface(editor, false); // UpdateGeometry refuses a lost device and the pass falls back to solid controls.
+            UpdateEditorSurface(editor, false);
     } catch (...) {
         Wh_Log(L"[UWSET] backdrop tick failed hr=%08X", winrt::to_hresult().value);
     }
@@ -9597,32 +10022,35 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
     struct Reset { bool& value; ~Reset() { value = false; } } reset{editor.updatingSurface};
     editor.navCard = {};
     for (auto& control : editor.controls) control.segmentCard = {};
+    PCWSTR stage = L"init";
     try {
         using Color = winrt::Windows::UI::Color;
         using namespace winrt::Windows::UI::ViewManagement;
         bool contrast = HighContrastActive();
         bool dark = editor.content.RequestedTheme() == ElementTheme::Dark;
-        // Windows' Transparency effects switch takes the solid path too; high contrast has always taken it.
         bool glass = !contrast && editor.systemColors.AdvancedEffectsEnabled();
-        // Decided before the renderer exists, so the first frame already shows glass
-        // controls and a minimized window keeps them. A failed renderer falls back.
         bool glassControls = glass && !editor.glassFailed;
         int appearance = (glassControls ? 0 : 1) + (dark ? 5 : 0) + (contrast ? 10 : 0);
         bool restyle = appearance != editor.surfaceAppearance;
         auto foreground = contrast ? editor.systemColors.GetColorValue(UIColorType::Foreground) : kBodyText[dark];
         auto solid = [](Color color) { return Media::SolidColorBrush(color); };
-        auto resourceColor=[&](ResourceDictionary const& resources,std::wstring const& name,Color color) {
-            auto key=winrt::box_value(name);
-            // Existing templates can retain the resolved brush across a theme
-            // change. Update that brush rather than replacing its dictionary entry.
-            if(resources.HasKey(key))
-                if(auto brush=resources.Lookup(key).try_as<Media::SolidColorBrush>()) {
-                    brush.Color(color);
-                    return;
+        auto insertColor = [&](ResourceDictionary const& resources, std::wstring const& name, Color color) {
+            auto key = winrt::box_value(name);
+            auto brush = resources.HasKey(key) ? resources.Lookup(key).try_as<Media::SolidColorBrush>() : nullptr;
+            if (!brush || brush.Color() != color) resources.Insert(key, solid(color));
+        };
+        auto resourceColor = [&](ResourceDictionary const& resources, std::wstring const& name, Color color) {
+            auto key = winrt::box_value(name);
+            if (resources.HasKey(key))
+                if (auto brush = resources.Lookup(key).try_as<Media::SolidColorBrush>()) {
+                    if (brush.Color() == color) return;
+                    // Shared shell theme brushes in explorer.exe are read-only (E_ACCESSDENIED); insert a local brush instead.
+                    try { brush.Color(color); return; } catch (...) {}
                 }
-            resources.Insert(key,solid(color));
+            resources.Insert(key, solid(color));
         };
         if (restyle) {
+            stage = L"restyle";
             updateCards = true;
             editor.surfaceAppearance = appearance;
             auto background = contrast ? editor.systemColors.GetColorValue(UIColorType::Background) : kBodyFill[dark];
@@ -9655,55 +10083,51 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 target.SystemBackdrop(glass ? compositor.CreateHostBackdropBrush() : nullptr);
             }
             auto acrylic = GlassMaterial(true, dark);
-            // In-app Acrylic stays active in XAML islands. Its native blur
-            // samples the raw host backdrop placed directly beneath it.
             acrylic.BackgroundSource(Media::AcrylicBackgroundSource::Backdrop);
             editor.bodyBackdrop.Brush(editor.bodyBackdrop.Compositor().CreateHostBackdropBrush());
             editor.bodyMaterial.Background(acrylic);
         }
-        auto localColor=[&](Controls::Control const& target,DependencyProperty const& property,Color color) {
-            auto brush=target.ReadLocalValue(property).try_as<Media::SolidColorBrush>();
-            if(brush) {if(brush.Color()!=color) brush.Color(color);}
-            else target.SetValue(property,solid(color));
+        auto localColor = [&](Controls::Control const& target, DependencyProperty const& property, Color color) {
+            if (auto brush = target.ReadLocalValue(property).try_as<Media::SolidColorBrush>()) {
+                if (brush.Color() == color) return;
+                try { brush.Color(color); return; } catch (...) {}
+            }
+            target.SetValue(property, solid(color));
         };
         auto accent=editor.systemColors.GetColorValue(UIColorType::Accent);
         auto tinted=[&](BYTE alpha) { auto color=accent; color.A=alpha; return color; };
         BYTE neutral=dark?255:0;
         Color neutralTint{40,neutral,neutral,neutral}, navTint=tinted(110), accentTint=tinted(140);
         Color hover{BYTE(dark?31:15),neutral,neutral,neutral}, pressed{BYTE(dark?51:26),neutral,neutral,neutral};
-        // Text on a tinted lens reads against the tint blended onto the body.
         auto lensText=[&](Color tint) {
             auto mix=[&](BYTE channel) {
                 return uint32_t(std::lround((channel*tint.A+kBodyFill[dark].R*(255-tint.A))/255.0));
             };
             return ForegroundColor(PixelLuminance(mix(tint.R)<<16|mix(tint.G)<<8|mix(tint.B))<0.179);
         };
-        // Clipping hides a toggle's pills and knob in every visual state, which animate their
-        // fill, stroke and opacity. A transparent thumb keeps its hit target.
-        auto showNative=[](EditorControl const& control,bool native) {
-            if(control.offPill) {
-                for(auto const& pill:{control.lensPart,control.offPill,control.knobPart})
-                    if(pill && bool(pill.Clip())==native) pill.Clip(native?nullptr:Media::RectangleGeometry());
-            } else if(control.lensPart && control.lensPart.Opacity()!=(native?1:0))
-                control.lensPart.Opacity(native?1:0);
+        auto showNative = [](EditorControl const& control, bool native) {
+            if (control.offPill) {
+                for (auto const& pill : {control.lensPart, control.offPill, control.knobPart})
+                    if (pill && bool(pill.Clip()) == native) pill.Clip(native ? nullptr : Media::RectangleGeometry());
+            } else {
+                for (auto const& part : {control.lensPart, control.trackPart, control.fillPart})
+                    if (part && part.Opacity() != (native ? 1.0 : 0.0)) part.Opacity(native ? 1.0 : 0.0);
+            }
         };
-        // Lightweight keys the inbox templates read on each state change. Glass mode writes them;
-        // the solid path removes them so its states stay native. HasKey and Lookup also see the
-        // theme's shared brushes, so a scoped brush is inserted instead of recoloring one every control uses.
-        auto scope=[&](ResourceDictionary const& resources,std::wstring const& key,Color color) {
-            auto box=winrt::box_value(key);
-            if(!glassControls) {if(resources.HasKey(box)) resources.Remove(box); return;}
-            auto brush=resources.HasKey(box)?resources.Lookup(box).try_as<Media::SolidColorBrush>():nullptr;
-            if(!brush || brush.Color()!=color) resources.Insert(box,solid(color));
+        auto scope = [&](ResourceDictionary const& resources, std::wstring const& key, Color color) {
+            auto box = winrt::box_value(key);
+            if (!glassControls) {
+                if (resources.HasKey(box)) try { resources.Remove(box); } catch (...) {}
+                return;
+            }
+            insertColor(resources, key, color);
         };
         auto dropDownOf=[](EditorControl const& control) -> Controls::Border {
             auto child=control.dropDown?control.dropDown.Child().try_as<FrameworkElement>():nullptr;
             return child?Child(child,L"PopupBorder",false).try_as<Controls::Border>():nullptr;
         };
-        // Rows share their panel's material; only keyboard focus draws an outline.
         if (updateCards) {
-            // In glass mode each control is one lens that also draws its hover and press,
-            // so every state's own fill is transparent.
+            stage = L"cards";
             auto buttonPalette=[&](Controls::Control const& button,bool primary=false) {
                 if(!button) return;
                 auto resources=button.Resources();
@@ -9724,7 +10148,6 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 std::array<Color,3> backgrounds{},foregrounds{};
                 for(size_t state=0;state<3;++state) {
                     if(contrast) {
-                        // Hover, press and the primary take the system Highlight pair, as the caption buttons do.
                         bool lit=state>0 || primary;
                         auto sys=[](int index){ COLORREF c=GetSysColor(index); return Color{255,GetRValue(c),GetGValue(c),GetBValue(c)}; };
                         backgrounds[state]=lit?sys(COLOR_HIGHLIGHT):editor.systemColors.GetColorValue(UIColorType::Background);
@@ -9744,8 +10167,6 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 }
                 localColor(button,Controls::Control::BackgroundProperty(),backgrounds[0]);
                 localColor(button,Controls::Control::ForegroundProperty(),foregrounds[0]);
-                // The inbox XAML templates use these semantic resources for
-                // hover, press and checked states. Scope them to each button.
                 resourceColor(resources,L"SystemControlBackgroundBaseLowBrush",backgrounds[0]);
                 resourceColor(resources,L"SystemControlHighlightBaseLowBrush",backgrounds[1]);
                 resourceColor(resources,L"SystemControlHighlightBaseMediumLowBrush",backgrounds[2]);
@@ -9761,43 +10182,74 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             for(auto const& section:editor.sections) buttonPalette(section.header);
             for(auto const& row:editor.trayRows) {buttonPalette(row.choose);buttonPalette(row.reset);}
             if(!glassControls) for(auto const& control:editor.controls) showNative(control,true);
-            // Choice and text fields keep only their native focus outline. A focused text field's
-            // template switches its text and clear glyph to the light theme's black.
-            auto inputPalette=[&](EditorControl const& control) {
-                if(auto list=control.input.try_as<Controls::ListBox>()) {
-                    if(glassControls) localColor(list,Controls::Control::BackgroundProperty(),Color{});
+            constexpr PCWSTR kTextFills[]{
+                L"TextControlBackgroundPointerOver", L"TextControlBackgroundFocused",
+                L"TextControlBorderBrushPointerOver", L"TextControlButtonBackgroundPointerOver",
+                L"TextControlButtonBackgroundPressed", L"TextControlButtonBorderBrushPointerOver",
+                L"TextControlButtonBorderBrushPressed"};
+            constexpr PCWSTR kTextInks[]{
+                L"TextControlForegroundFocused", L"TextControlButtonForeground",
+                L"TextControlButtonForegroundPointerOver", L"TextControlButtonForegroundPressed"};
+            auto inputPalette = [&](EditorControl const& control) {
+                if (auto list = control.input.try_as<Controls::ListBox>()) {
+                    if (glassControls) localColor(list, Controls::Control::BackgroundProperty(), Color{});
                     else list.ClearValue(Controls::Control::BackgroundProperty());
                     return;
                 }
-                auto combo=control.input.try_as<Controls::ComboBox>();
-                if(!combo && !control.input.try_as<Controls::TextBox>()) return;
-                auto resources=control.input.Resources();
-                constexpr PCWSTR comboFills[]{L"ComboBoxBackgroundPointerOver",L"ComboBoxBackgroundPressed",
-                    L"ComboBoxBorderBrushPointerOver",L"ComboBoxBorderBrushPressed"};
-                constexpr PCWSTR textFills[]{L"TextControlBackgroundPointerOver",L"TextControlBackgroundFocused",
-                    L"TextControlBorderBrushPointerOver",L"TextControlButtonBackgroundPointerOver",
-                    L"TextControlButtonBackgroundPressed",L"TextControlButtonBorderBrushPointerOver",
-                    L"TextControlButtonBorderBrushPressed"};
-                constexpr PCWSTR textInks[]{L"TextControlForegroundFocused",L"TextControlButtonForeground",
-                    L"TextControlButtonForegroundPointerOver",L"TextControlButtonForegroundPressed"};
-                if(combo) for(auto key:comboFills) scope(resources,key,Color{});
-                else {
-                    for(auto key:textFills) scope(resources,key,Color{});
-                    for(auto key:textInks) scope(resources,key,foreground);
+                auto combo = control.input.try_as<Controls::ComboBox>();
+                if (!combo && !control.input.try_as<Controls::TextBox>()) return;
+                auto resources = control.input.Resources();
+                constexpr PCWSTR kComboFills[]{L"ComboBoxBackgroundPointerOver", L"ComboBoxBackgroundPressed",
+                                               L"ComboBoxBorderBrushPointerOver", L"ComboBoxBorderBrushPressed"};
+                if (combo) {
+                    for (auto key : kComboFills) scope(resources, key, Color{});
+                } else {
+                    for (auto key : kTextFills) scope(resources, key, Color{});
+                    for (auto key : kTextInks) scope(resources, key, foreground);
                 }
-                if(glassControls) {
-                    localColor(control.input,Controls::Control::BackgroundProperty(),Color{});
-                    localColor(control.input,Controls::Control::BorderBrushProperty(),Color{});
-                    return; // The styles already round every control at 8; nothing to override.
+                if (glassControls) {
+                    localColor(control.input, Controls::Control::BackgroundProperty(), Color{});
+                    localColor(control.input, Controls::Control::BorderBrushProperty(), Color{});
+                    return;
                 }
-                for(auto const& property:{Controls::Control::BackgroundProperty(),Controls::Control::BorderBrushProperty()})
+                for (auto const& property : {Controls::Control::BackgroundProperty(), Controls::Control::BorderBrushProperty()})
                     control.input.ClearValue(property);
-                if(auto border=dropDownOf(control))
-                    for(auto const& property:{Controls::Border::BackgroundProperty(),Controls::Border::BorderBrushProperty(),
-                                              Controls::Border::CornerRadiusProperty(),FrameworkElement::RequestedThemeProperty()})
+                if (auto border = dropDownOf(control))
+                    for (auto const& property : {Controls::Border::BackgroundProperty(), Controls::Border::BorderBrushProperty(),
+                                                 Controls::Border::CornerRadiusProperty(), FrameworkElement::RequestedThemeProperty()})
                         border.ClearValue(property);
             };
-            if(restyle) for(auto const& control:editor.controls) inputPalette(control);
+            auto styleSearchBox = [&]() {
+                if (!editor.search || !editor.searchHost) return;
+                auto resources = editor.search.Resources();
+                constexpr PCWSTR kSearchExtraFills[]{L"TextControlBackground", L"TextControlBorderBrush",
+                                                     L"TextControlBorderBrushFocused"};
+                constexpr PCWSTR kSearchExtraInks[]{L"TextControlForeground", L"TextControlForegroundPointerOver"};
+                for (auto key : kTextFills) insertColor(resources, key, Color{});
+                for (auto key : kSearchExtraFills) insertColor(resources, key, Color{});
+                for (auto key : kTextInks) insertColor(resources, key, foreground);
+                for (auto key : kSearchExtraInks) insertColor(resources, key, foreground);
+                localColor(editor.search, Controls::Control::BackgroundProperty(), Color{});
+                localColor(editor.search, Controls::Control::BorderBrushProperty(), Color{});
+                localColor(editor.search, Controls::Control::ForegroundProperty(), foreground);
+                if (editor.searchClear) localColor(editor.searchClear, Controls::Control::ForegroundProperty(), foreground);
+                if (glassControls) {
+                    editor.searchHost.Background(solid(Color{}));
+                    editor.searchHost.BorderThickness({0, 0, 0, 0});
+                    editor.searchHost.BorderBrush(nullptr);
+                } else {
+                    auto bg = contrast ? editor.systemColors.GetColorValue(UIColorType::Background)
+                                       : Color{255, BYTE(dark ? 48 : 236), BYTE(dark ? 48 : 236), BYTE(dark ? 48 : 236)};
+                    auto border = contrast ? foreground : Color{BYTE(dark ? 50 : 40), neutral, neutral, neutral};
+                    editor.searchHost.Background(solid(bg));
+                    editor.searchHost.BorderThickness({1, 1, 1, 1});
+                    editor.searchHost.BorderBrush(solid(border));
+                }
+            };
+            if (restyle) {
+                styleSearchBox();
+                for (auto const& control : editor.controls) inputPalette(control);
+            }
             for (auto const& control : editor.controls)
                 if (control.card) {
                     control.card.Background(editor.cardMaterial);
@@ -9807,7 +10259,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 for (auto const& item : editor.trayList.Children())
                     if (auto border = item.try_as<Controls::Border>()) border.Background(editor.cardMaterial);
         }
-        // LayoutUpdated runs this, so layout-affecting writes happen only on change.
+        stage = L"chrome";
         Style navStyle = glassControls ?
             editor.navigation.Resources().Lookup(winrt::box_value(L"GlassNavItem")).as<Style>() : nullptr;
         auto styleItem = [&](Controls::ListBoxItem const& item, bool selected, bool glassy) {
@@ -9829,7 +10281,6 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             }
             styleItem(item, selected, glassControls);
         }
-        // A disabled switch draws no lens, so like a toggle it returns to its native template.
         for (size_t i = 0; i < editor.controls.size(); ++i) {
             if (kSettingFields[i].kind != SettingKind::Segmented) continue;
             auto list = editor.controls[i].input.as<Controls::ListBox>();
@@ -9837,11 +10288,13 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 styleItem(list.Items().GetAt(j).as<Controls::ListBoxItem>(), int(j) == list.SelectedIndex(),
                           glassControls && list.IsEnabled());
         }
-        int page = editor.navigation.SelectedIndex();
-        // Only a dropdown inside the island can sit on the glass, and that is fixed at its first open.
+        auto pageShown = [&](int p) {
+            return p >= 0 && p < int(editor.pages.size()) && editor.pages[p] &&
+                   editor.pages[p].Visibility() == Visibility::Visible;
+        };
         for (size_t i = 0; i < editor.controls.size(); ++i) {
             auto& control = editor.controls[i];
-            if (kSettingFields[i].kind != SettingKind::Choice || kSettingFields[i].page != page) continue;
+            if (kSettingFields[i].kind != SettingKind::Choice || !pageShown(kSettingFields[i].page)) continue;
             if (!control.dropDown)
                 control.dropDown = Child(Child(control.input, L"LayoutRoot", false), L"Popup", false)
                     .try_as<Controls::Primitives::Popup>();
@@ -9859,7 +10312,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 LONG((header.X + editor.header.ActualWidth())*scale),
                 LONG((header.Y + editor.header.ActualHeight())*scale)};
         }
-        if (!glass || !editor.root || // Solid path: high contrast, or Windows' Transparency effects off.
+        if (!glass || !editor.root ||
             !IsWindowVisible(editor.window) || IsIconic(editor.window)) {
             CloseEditorSurface(editor);
             return;
@@ -9884,22 +10337,27 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         // A host-backdrop brush becomes a stale snapshot through a captured
         // VisualSurface. Feed live window pixels underneath native Acrylic
         // instead; its material and the glass panels retain their own pass.
-        if (!editor.desktopRenderer) {
-            auto renderer=std::make_shared<LiquidRenderer>();
-            if (!renderer->Initialize(editor.bodyBackdrop.Compositor(),editor.window,
-                                      width,height,nullptr,false))
-                throw winrt::hresult_error(E_FAIL,L"Settings backdrop unavailable");
-            editor.desktopRenderer=std::move(renderer);
+        stage = L"desktop";
+        bool desktopCreated = !editor.desktopRenderer;
+        if (desktopCreated) {
+            auto renderer = std::make_shared<LiquidRenderer>();
+            if (!renderer->Initialize(editor.bodyBackdrop.Compositor(), editor.window,
+                                      width, height, nullptr, false))
+                throw winrt::hresult_error(E_FAIL, L"Settings backdrop unavailable");
+            editor.desktopRenderer = std::move(renderer);
         }
         LiquidRenderer::LensConstants desktop{};
-        desktop.bodyMode=float(LiquidRenderer::BodyMode::Native); // Unshaded, opaque input to the native material.
-        desktop.center[0]=desktop.halfSize[0]=width/2.0f;
-        desktop.center[1]=desktop.halfSize[1]=height/2.0f;
-        if (!editor.desktopRenderer->UpdateGeometry(rect,width,height,desktop))
-            throw winrt::hresult_error(E_FAIL,L"Settings backdrop device unavailable");
+        desktop.bodyMode = float(LiquidRenderer::BodyMode::Native);
+        desktop.center[0] = desktop.halfSize[0] = width / 2.0f;
+        desktop.center[1] = desktop.halfSize[1] = height / 2.0f;
+        if (!editor.desktopRenderer->UpdateGeometry(rect, width, height, desktop))
+            throw winrt::hresult_error(E_FAIL, L"Settings backdrop device unavailable");
         editor.bodyBackdrop.Brush(editor.desktopRenderer->pixels.Brush());
-        if (!InSendMessage())
-            editor.desktopRenderer->UpdateSources(editor.desktopRenderer->CandidateWindows());
+        if (!InSendMessage() && (desktopCreated || !EqualRect(&editor.editorDesktopRect, &rect))) {
+            editor.editorDesktopRect = rect;
+            RefreshEditorBackdropSources(editor);
+        }
+        stage = L"glass";
         if (!editor.backgroundRenderer) {
             auto visual = Hosting::ElementCompositionPreview::GetElementVisual(editor.liquidBackground);
             auto compositor = visual.Compositor();
@@ -9907,7 +10365,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             if (!renderer->Initialize(compositor, editor.window, width, height,nullptr,false))
                 throw winrt::hresult_error(E_FAIL, L"Settings glass unavailable");
             auto geometry = compositor.CreateRoundedRectangleGeometry();
-            geometry.CornerRadius({0,0}); // The shader and Win32 region share the continuous outline.
+            geometry.CornerRadius({0,0});
             visual.Clip(compositor.CreateGeometricClip(geometry));
             renderer->FollowDock(geometry, false);
             editor.backgroundGeometry = geometry;
@@ -9924,14 +10382,14 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         auto const& ui = editor.savedValues;
         lens.bodyMode = float(LiquidRenderer::BodyMode::Acrylic);
         lens.optics = ReadUiLiquidSettings(ui, scale);
+        ResolveBodyTintTheme(lens.optics, dark);
         ApplyBorder(lens, ReadBorder(ui, L"ui.bodyBorder"), scale);
         std::fill_n(lens.bodyMaterialTint, 3, kBodyFill[dark].R / 255.0f);
         lens.lensRefraction = lens.optics.refraction;
         lens.lensBlend = LocalClamped(ui, L"ui.panelOpacity") / 100.0f;
         lens.alertTintOpacity = 1;
         using Rect = winrt::Windows::Foundation::Rect;
-        size_t lensCap = kMaxButtonLenses - 2; // Keeps room for the two panels.
-        // Includes the RenderTransform that scales a pressed control.
+        size_t lensCap = kMaxButtonLenses - 2;
         auto boundsOf = [&](FrameworkElement const& element) {
             return element.TransformToVisual(editor.content).TransformBounds(
                 {0, 0, float(element.ActualWidth()), float(element.ActualHeight())});
@@ -9941,92 +10399,100 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         viewport = {viewport.X + float(padding.Left), viewport.Y + float(padding.Top),
                     viewport.Width - float(padding.Left + padding.Right),
                     viewport.Height - float(padding.Top + padding.Bottom)};
-        // Scrolled plates go to a layer in the scrolled content's own coordinates, hosted in that content, so the
-        // compositor moves them with the text: a swapchain cannot present in step with a scroll. It draws the plates
-        // within half a viewport of the view; its offset only aims their refraction at the body beneath.
         auto content = boundsOf(editor.contentLayer);
         editor.layerOrigin = {content.X, content.Y};
         float rowsTop = viewport.Y - content.Y - viewport.Height / 2, rowsBottom = rowsTop + 2 * viewport.Height;
         auto layer = lens;
         layer.outputOffset[0] = content.X * scale;
         layer.outputOffset[1] = content.Y * scale;
-        auto addRect = [&](Rect bounds, CornerRadius radius, float kind, Color tint = Color{}, bool scrolled = false) {
+        auto addRect = [&](Rect bounds, CornerRadius radius, float kind, Color tint = Color{}, bool scrolled = false,
+                           float fadeY = 0, float fadeZ = 0, float fadeW = 0) -> bool {
             auto& target = scrolled ? layer : lens;
             Rect clip{0, 0, dipWidth, dipHeight};
             if (scrolled) {
                 bounds = {bounds.X - content.X, bounds.Y - content.Y, bounds.Width, bounds.Height};
                 clip = {0, 0, content.Width, content.Height};
-                if (bounds.Y > rowsBottom || bounds.Y + bounds.Height < rowsTop) return;
+                if (bounds.Y > rowsBottom || bounds.Y + bounds.Height < rowsTop) return false;
             }
             if (bounds.Width <= 0 || bounds.Height <= 0 || target.lensCount >= (scrolled ? kMaxButtonLenses : lensCap))
-                return;
+                return false;
             float left = std::max(bounds.X, clip.X);
             float top = std::max(bounds.Y, clip.Y);
             float right = std::min(bounds.X + bounds.Width, clip.X + clip.Width);
             float bottom = std::min(bounds.Y + bounds.Height, clip.Y + clip.Height);
-            if (right <= left || bottom <= top) return;
-            StoreLens(target,
-                      {(bounds.X + bounds.Width / 2) * scale, (bounds.Y + bounds.Height / 2) * scale,
-                       bounds.Width * scale / 2, bounds.Height * scale / 2},
-                      {(left + right) * scale / 2, (top + bottom) * scale / 2, (right - left) * scale / 2,
-                       (bottom - top) * scale / 2},
-                      {float(radius.TopLeft) * scale, float(radius.TopRight) * scale, float(radius.BottomRight) * scale,
-                       float(radius.BottomLeft) * scale},
-                      {1, 0, 0, kind}, {tint.R / 255.0f, tint.G / 255.0f, tint.B / 255.0f, tint.A / 255.0f}, 0);
+            if (right <= left || bottom <= top) return false;
+            auto index = StoreLens(target,
+                                   {(bounds.X + bounds.Width / 2) * scale, (bounds.Y + bounds.Height / 2) * scale,
+                                    bounds.Width * scale / 2, bounds.Height * scale / 2},
+                                   {(left + right) * scale / 2, (top + bottom) * scale / 2, (right - left) * scale / 2,
+                                    (bottom - top) * scale / 2},
+                                   {float(radius.TopLeft) * scale, float(radius.TopRight) * scale,
+                                    float(radius.BottomRight) * scale, float(radius.BottomLeft) * scale},
+                                   {1, 0, 0, kind},
+                                   {tint.R / 255.0f, tint.G / 255.0f, tint.B / 255.0f, tint.A / 255.0f}, 0);
+            target.lensFades[index][1] = fadeY;
+            target.lensFades[index][2] = fadeZ;
+            target.lensFades[index][3] = fadeW;
+            return true;
         };
         auto addLayer = [&](FrameworkElement const& element, CornerRadius radius, float kind,
                             Color tint = Color{}, bool scrolled = false) {
             if (element) addRect(boundsOf(element), radius, kind, tint, scrolled);
         };
-        auto pressOf = [&](FrameworkElement const& element) {
-            for (auto const& press : editor.presses)
-                if (press.element == element) return press.motion.Eased();
+        auto motionOf = [](std::vector<GlassTargetMotion> const& list, FrameworkElement const& element) {
+            for (auto const& entry : list)
+                if (entry.element == element) return entry.motion.Eased();
             return 0.0f;
         };
+        auto pressOf = [&](FrameworkElement const& element) { return motionOf(editor.presses, element); };
+        auto focusOf = [&](FrameworkElement const& element) { return motionOf(editor.focuses, element); };
         auto blend = [](Color from, Color to, float t) {
             auto mix = [t](BYTE a, BYTE b) { return BYTE(std::lround(std::lerp(float(a), float(b), t))); };
             return Color{mix(from.A, to.A), mix(from.R, to.R), mix(from.G, to.G), mix(from.B, to.B)};
         };
-        BOOL animate = TRUE; // Windows' animation effects: off, the press keeps every shape and only the fill changes.
+        BOOL animate = TRUE;
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
-        // A pressed control itself grows about its centre, and boundsOf brings its lens along.
-        auto grow = [&](FrameworkElement const& element, float growth) {
-            float press = pressOf(element), shape = animate ? press : 0; // No size change with animation effects off.
-            if (shape > 0) {
-                auto transform = element.ReadLocalValue(UIElement::RenderTransformProperty()).try_as<Media::ScaleTransform>();
+        auto setScale = [&](FrameworkElement const& element, float factor) {
+            auto transform = element.ReadLocalValue(UIElement::RenderTransformProperty()).try_as<Media::ScaleTransform>();
+            if (std::abs(factor - 1.0f) > 1e-4f) {
                 if (!transform) {
                     transform = Media::ScaleTransform();
                     element.RenderTransformOrigin({.5, .5});
                     element.RenderTransform(transform);
                 }
-                transform.ScaleX(1 + growth * shape);
-                transform.ScaleY(1 + growth * shape);
+                transform.ScaleX(factor);
+                transform.ScaleY(factor);
+            } else if (transform) {
+                transform.ScaleX(1.0);
+                transform.ScaleY(1.0);
             }
+        };
+        auto grow = [&](FrameworkElement const& element, float growth) {
+            float press = pressOf(element), shape = animate ? press : 0;
+            setScale(element, 1 + growth * shape);
             return press;
         };
-        // Hover and press shade the control's own lens; the press takes over as it deepens.
         auto overlay = [&](FrameworkElement const& element, float press) {
             return std::lerp(element == editor.hovered ? float(hover.A) : 0.0f, float(pressed.A), press);
         };
         auto stateTint = [&](FrameworkElement const& element, Color tint, float press) {
             return blend(tint, {255, neutral, neutral, neutral}, overlay(element, press) / 255);
         };
-        // An open dropdown covers everything, so its plate comes first, in both layers: the scrolled plates
-        // draw above the window's. Its card takes the body's material because clear glass would show the rows beneath it.
         for (size_t i = 0; glassControls && i < editor.controls.size(); ++i)
-            if (kSettingFields[i].kind == SettingKind::Choice && kSettingFields[i].page == page &&
+            if (kSettingFields[i].kind == SettingKind::Choice && pageShown(kSettingFields[i].page) &&
                 editor.controls[i].input.as<Controls::ComboBox>().IsDropDownOpen())
                 if (auto card = dropDownOf(editor.controls[i])) {
-                    if (card.Background() != editor.bodyMaterial.Background()) {
-                        card.Background(editor.bodyMaterial.Background());
-                        card.BorderBrush(solid(Color{}));
-                        card.CornerRadius({8, 8, 8, 8});
-                        card.RequestedTheme(editor.content.RequestedTheme());
-                    }
-                    addLayer(card, card.CornerRadius(), 2, neutralTint);
-                    addLayer(card, card.CornerRadius(), 2, neutralTint, true);
+                    try {
+                        if (card.Background() != editor.bodyMaterial.Background()) {
+                            card.Background(editor.bodyMaterial.Background());
+                            card.BorderBrush(solid(Color{}));
+                            card.CornerRadius({8, 8, 8, 8});
+                            card.RequestedTheme(editor.content.RequestedTheme());
+                        }
+                        addLayer(card, card.CornerRadius(), 2, neutralTint);
+                        addLayer(card, card.CornerRadius(), 2, neutralTint, true);
+                    } catch (...) {}
                 }
-        // Window chrome keeps the native stillness: caption buttons tint, they never grow.
         for (size_t i = 0; i < editor.captionButtons.size(); ++i)
             if (editor.captionStates[i])
                 addLayer(editor.captionButtons[i], editor.captionButtons[i].CornerRadius(), 2, EditorCaptionTint(editor, i));
@@ -10040,56 +10506,90 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
             return nullptr;
         };
         auto addButton = [&](Controls::Control const& button, Color tint, bool scrolled = false, float growth = .15f) {
-            if (glassControls && button && button.Visibility() == Visibility::Visible && button.IsEnabled())
-                addLayer(button, button.CornerRadius(), 2, stateTint(button, tint, grow(button, growth)), scrolled);
+            if (glassControls && button && button.Visibility() == Visibility::Visible && button.IsEnabled()) {
+                float capped = std::min(growth, 20.0f / std::max(float(button.ActualWidth()), 1.0f));
+                float press = grow(button, capped);
+                addRect(boundsOf(button), button.CornerRadius(), 2, stateTint(button, tint, press), scrolled, press);
+            }
         };
-        // The selected item's card slides on from where it was drawn; from and card are in the list's
-        // coordinates. A hovered or pressed item shows before the selection follows it.
-        auto addSelector = [&](Controls::ListBox const& list, Rect const& from, Rect& card, float t, bool scrolled) {
+        auto addInputGlass = [&](FrameworkElement const& host, CornerRadius corner, bool scrolled, float focusLift) {
+            if (!glassControls || !host || host.Visibility() != Visibility::Visible) return;
+            float press = pressOf(host), focus = focusOf(host);
+            float s = animate ? (1.0f + focusLift * focus) * (1.0f - 0.015f * press) : 1.0f;
+            setScale(host, s);
+            float baseAlpha = host == editor.hovered ? 0.10f : 0.05f;
+            float bgAlpha = std::max(std::lerp(baseAlpha, 0.20f, focus), std::lerp(baseAlpha, 0.30f, press));
+            addRect(boundsOf(host), corner, 5, Color{BYTE(std::lround(bgAlpha * 255)), 255, 255, 255}, scrolled, press);
+        };
+        auto addSelector = [&](Controls::ListBox const& list, Rect const& from, Rect& card,
+                               GlassMotion const& slide, bool scrolled) {
             int index = list.SelectedIndex();
             if (index < 0) return;
             auto items = list.Items();
             auto origin = boundsOf(list);
             auto selected = items.GetAt(index).as<Controls::ListBoxItem>();
-            float press = grow(selected, .08f);
+            auto itemGrowth = [](FrameworkElement const& item) {
+                return std::min(.08f, 14.0f / std::max(float(item.ActualWidth()), 1.0f));
+            };
+            float press = grow(selected, itemGrowth(selected));
             auto to = boundsOf(selected);
+            float t = slide.Eased();
             card = {std::lerp(from.X, to.X - origin.X, t), std::lerp(from.Y, to.Y - origin.Y, t),
                     std::lerp(from.Width, to.Width, t), std::lerp(from.Height, to.Height, t)};
+            float dx = (to.X - origin.X + to.Width / 2) - (from.X + from.Width / 2);
+            float dy = (to.Y - origin.Y + to.Height / 2) - (from.Y + from.Height / 2);
+            float travel = std::hypot(dx, dy);
+            float v = (animate && travel > 1.0f) ? slide.Velocity() : 0.0f;
+            float mag = std::min(1.0f, travel / std::max(std::min(card.Width, card.Height) * 2.0f, 32.0f));
+            float vx = travel > 1.0f ? (dx / travel) * v * mag : 0.0f;
+            float vy = travel > 1.0f ? (dy / travel) * v * mag : 0.0f;
             addRect({origin.X + card.X, origin.Y + card.Y, card.Width, card.Height}, selected.CornerRadius(), 2,
-                    stateTint(selected, navTint, press), scrolled);
+                    stateTint(selected, navTint, press), scrolled, press, vx, vy);
             for (uint32_t i = 0; i < items.Size(); ++i)
-                if (auto item = items.GetAt(i).as<Controls::ListBoxItem>(); int(i) != index)
-                    if (float alpha = overlay(item, grow(item, .08f)); alpha > 0)
+                if (auto item = items.GetAt(i).as<Controls::ListBoxItem>(); int(i) != index) {
+                    float itemPress = grow(item, itemGrowth(item));
+                    if (float alpha = overlay(item, itemPress); alpha > 0)
                         addRect(boundsOf(item), item.CornerRadius(), 2,
-                                Color{BYTE(std::lround(alpha)), neutral, neutral, neutral}, scrolled);
+                                Color{BYTE(std::lround(alpha)), neutral, neutral, neutral}, scrolled, itemPress);
+                }
         };
-        // The shader shades each pixel with the first lens covering it, so the
-        // controls precede the panels they sit on. Page cards may outgrow the list.
-        if (glassControls) addSelector(editor.navigation, editor.navFrom, editor.navCard, editor.navSlide.Eased(), false);
+        stage = L"lenses";
+        if (glassControls) {
+            addSelector(editor.navigation, editor.navFrom, editor.navCard, editor.navSlide, false);
+            if (editor.searchHost) addInputGlass(editor.searchHost, editor.searchHost.CornerRadius(), false, .015f);
+        }
         addButton(editor.save, accentTint);
         addButton(editor.reload, neutralTint);
         addButton(editor.openFile, neutralTint);
-        if (page == 1) addButton(editor.enableLiquid, neutralTint, true);
+        if (pageShown(1)) addButton(editor.enableLiquid, neutralTint, true);
         for (auto const& section : editor.sections)
-            if (section.page == page) addButton(section.header, neutralTint, true);
-        if (page == 2)
+            if (pageShown(section.page) && section.header.Visibility() == Visibility::Visible)
+                addButton(section.header, neutralTint, true);
+        if (pageShown(2) && (!editor.trayAppsSection || editor.trayAppsSection.Visibility() == Visibility::Visible))
             for (auto const& row : editor.trayRows)
                 for (auto const& button : {row.choose, row.reset}) addButton(button, neutralTint, true);
         auto shown = [&](size_t i) {
             auto const& control = editor.controls[i];
-            return kSettingFields[i].page == page && control.card.Visibility() == Visibility::Visible && (!control.disclosure ||
-                (control.disclosure.Visibility() == Visibility::Visible && control.disclosure.IsChecked().Value()));
+            if (!pageShown(kSettingFields[i].page) || control.card.Visibility() != Visibility::Visible) return false;
+            if (!control.disclosure) return true;
+            if (control.disclosure.Visibility() != Visibility::Visible) return false;
+            return control.disclosureBody && control.disclosureBody.Visibility() == Visibility::Visible;
         };
-        // Choice and text fields grow less than buttons: they sit right beside their labels.
-        for (size_t i = 0; i < editor.controls.size(); ++i)
-            if (kSettingFields[i].kind != SettingKind::Toggle && kSettingFields[i].kind != SettingKind::Segmented && shown(i))
+        for (size_t i = 0; i < editor.controls.size(); ++i) {
+            auto kind = kSettingFields[i].kind;
+            if (kind == SettingKind::Toggle || kind == SettingKind::Segmented || !shown(i)) continue;
+            if (kind == SettingKind::Number || kind == SettingKind::Color) {
+                if (editor.controls[i].input.IsEnabled())
+                    addInputGlass(editor.controls[i].input, editor.controls[i].input.CornerRadius(), true, .02f);
+            } else {
                 addButton(editor.controls[i].input, neutralTint, true, .08f);
-        // A segmented switch: its knob and its segments' hover and press, then the track beneath them.
+            }
+        }
         for (size_t i = 0; glassControls && i < editor.controls.size(); ++i) {
             auto& control = editor.controls[i];
             if (kSettingFields[i].kind != SettingKind::Segmented || !shown(i) || !control.input.IsEnabled()) continue;
             auto list = control.input.as<Controls::ListBox>();
-            addSelector(list, control.segmentFrom, control.segmentCard, control.knob.Eased(), true);
+            addSelector(list, control.segmentFrom, control.segmentCard, control.knob, true);
             addLayer(list, list.CornerRadius(), 2, neutralTint, true);
         }
         for (size_t i = 0; i < editor.controls.size(); ++i) {
@@ -10103,54 +10603,83 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
                 if (toggle) {
                     control.offPill = findPart(findPart, target, L"OuterBorder");
                     control.knobPart = findPart(findPart, target, L"SwitchKnob");
+                } else {
+                    control.trackPart = findPart(findPart, target, L"HorizontalTrackRect");
+                    control.fillPart = findPart(findPart, target, L"HorizontalDecreaseRect");
                 }
             }
-            glassy &= control.lensPart && (!toggle || (control.offPill && control.knobPart));
-            showNative(control, !glassy);
-            if (!glassy) continue;
-            auto part = boundsOf(control.lensPart);
-            // With animation effects off the knob keeps its shape; the fill change stays as the static cue.
-            float radius = part.Height / 2, press = pressOf(target), shape = animate ? press : 0;
-            // Knobs are solid circles at rest and stretch into clear glass capsules while held, after the
-            // kube.io switch and slider demos (held knob 1.24x the track height, thumb x1.667, fill alpha .1).
-            BYTE knobAlpha = BYTE(std::lround(std::lerp(255.0f, 25.0f, press)));
-            auto addKnob = [&](float x, float h, float w, Color tint) {
-                addRect({x - w / 2, part.Y + (part.Height - h) / 2, w, h}, {h / 2, h / 2, h / 2, h / 2}, 2, tint, true);
-            };
-            if (!toggle) {
-                float h = std::lerp(1.0f, 1.667f, shape) * part.Height;
-                addKnob(part.X + part.Width / 2, h, std::lerp(h, 1.5f * h, shape), tinted(knobAlpha));
+            glassy &= control.lensPart && (!toggle || (control.offPill && control.knobPart)) &&
+                      layer.lensCount + 2 <= kMaxButtonLenses;
+            Rect part{};
+            if (glassy) {
+                part = boundsOf(control.lensPart);
+                glassy &= part.Width > 0 && part.Height > 0;
+            }
+            if (!glassy) {
+                showNative(control, true);
                 continue;
             }
-            float on = control.knob.Eased(), size = part.Height * .6f, inset = (part.Height - size) / 2;
-            float h = std::lerp(.6f, 1.25f, shape) * part.Height;
-            BYTE off = dark ? 200 : 90;
-            // Ahead of its pill, which would otherwise shade the knob's pixels first.
-            addKnob(part.X + inset + size / 2 + on * (part.Width - 2 * inset - size), h, std::lerp(h, 1.6f * h, shape),
-                    blend({knobAlpha, off, off, off}, {knobAlpha, 255, 255, 255}, on));
-            addRect(part, {radius, radius, radius, radius}, 2, blend(neutralTint, accentTint, on), true);
+            float radius = part.Height / 2, press = pressOf(target), shape = animate ? press : 0;
+            BYTE knobAlpha = BYTE(std::lround(std::lerp(255.0f, 25.0f, press)));
+            bool drawn = false;
+            if (!toggle) {
+                auto trackBounds = control.trackPart ? boundsOf(control.trackPart) : boundsOf(target);
+                float restH = part.Height * 0.85f;
+                float h = std::lerp(1.0f, 1.667f, shape) * restH, w = 1.5f * h;
+                float cx = part.X + part.Width / 2, cy = part.Y + part.Height / 2;
+                float trackH = std::max(trackBounds.Height, 6.0f);
+                Rect trackRect{trackBounds.X, cy - trackH / 2, trackBounds.Width, trackH};
+                float fill = trackRect.Width > 0 ? std::clamp((cx - trackRect.X) / trackRect.Width, 0.0f, 1.0f) : 0.0f;
+                if (editor.rtl) fill = 1.0f - fill;
+                if (addRect({cx - w / 2, cy - h / 2, w, h}, {h / 2, h / 2, h / 2, h / 2}, 4,
+                            {knobAlpha, 255, 255, 255}, true, press)) {
+                    addRect(trackRect, {trackH / 2, trackH / 2, trackH / 2, trackH / 2}, 7,
+                            tinted(235), true, fill, editor.rtl ? 1.0f : 0.0f);
+                    drawn = true;
+                }
+            } else {
+                float on = control.knob.Eased();
+                float restH = part.Height * 0.76f, restW = restH * 1.45f, inset = (part.Height - restH) / 2;
+                float h = std::lerp(1.0f, 1.55f, shape) * restH, w = h * 1.45f;
+                float travel = std::max(0.0f, part.Width - 2 * inset - restW);
+                float cx = editor.rtl ? (part.X + part.Width - inset - restW / 2 - on * travel)
+                                      : (part.X + inset + restW / 2 + on * travel);
+                float cy = part.Y + part.Height / 2;
+                Color offTrack{119, 148, 148, 159};
+                float vx = animate ? (editor.rtl ? -control.knob.Velocity() : control.knob.Velocity()) * 0.85f : 0.0f;
+                if (addRect({cx - w / 2, cy - h / 2, w, h}, {h / 2, h / 2, h / 2, h / 2}, 3,
+                            {knobAlpha, 255, 255, 255}, true, press, vx, 0.0f)) {
+                    addRect(part, {radius, radius, radius, radius}, 6, blend(offTrack, tinted(238), on), true);
+                    drawn = true;
+                }
+            }
+            showNative(control, !drawn);
         }
         lensCap = kMaxButtonLenses;
         addLayer(editor.sidebar, editor.sidebar.CornerRadius(), 1);
         addLayer(editor.inspector, editor.inspector.CornerRadius(), 1);
+        stage = L"layer";
         if (glassControls) {
-            auto plates = editor.backgroundRenderer->UpdateLayer(UINT(std::ceil(content.Width * scale)),
-                UINT(std::ceil(content.Height * scale)), std::max(0.0f, rowsTop * scale), rowsBottom * scale, layer);
+            UINT layerW = std::clamp<UINT>(UINT(std::ceil(content.Width * scale)), 1, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+            UINT layerH = std::clamp<UINT>(UINT(std::ceil(content.Height * scale)), 1, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+            float layerTop = std::clamp(rowsTop * scale, 0.0f, float(layerH));
+            float layerBottom = std::clamp(rowsBottom * scale, layerTop, float(layerH));
+            auto plates = editor.backgroundRenderer->UpdateLayer(layerW, layerH, layerTop, layerBottom, layer);
             if (!plates) throw winrt::hresult_error(E_FAIL, L"Settings glass device unavailable");
             plates.Scale({1 / scale, 1 / scale, 1});
             if (Hosting::ElementCompositionPreview::GetElementChildVisual(editor.contentLayer) != plates)
                 Hosting::ElementCompositionPreview::SetElementChildVisual(editor.contentLayer, plates);
         }
+        stage = L"geometry";
         if (!editor.backgroundRenderer->UpdateGeometry(rect, width, height, lens))
             throw winrt::hresult_error(E_FAIL, L"Settings glass device unavailable");
-        if (!InSendMessage()) {
+        if (!InSendMessage())
             editor.backgroundRenderer->SetBodyVisual(editor.bodySample);
-            editor.backgroundRenderer->UpdateSources();
-        }
         editor.liquidBackground.Visibility(Visibility::Visible);
         UpdateEditorCaption(editor);
     } catch (...) {
-        Wh_Log(L"[UWSET] window material failed hr=%08X", winrt::to_hresult().value);
+        Wh_Log(L"[UWSET] window material failed stage=%ls hr=%08X", stage, winrt::to_hresult().value);
+        editor.surfaceAppearance = -1;
         try { CloseEditorSurface(editor); } catch (...) {}
         // ponytail: stays set for this window, so a transient device loss keeps solid
         // controls until the editor reopens. Clearing it on success could oscillate.
@@ -10235,11 +10764,8 @@ void CreateEditorPreview(SettingsEditor& editor) {
     preview.canvas.Children().Append(preview.clock);
 }
 
-// The preview's dock. Its buttons sit kPreviewSpacing apart, the first as far past the dock padding. Its tray content,
-// from the first icon past the clock, is kPreviewTray wide.
 constexpr double kPreviewSpacing = 8, kPreviewTray = 240;
 
-// Sizes the canvas to the dock band and a margin of 48 DIP, or the outline's reach past the band, on each side.
 void FitPreviewCanvas(SettingsEditor& editor, double reach, double gap) {
     auto& preview = editor.preview;
     preview.margin = std::max(48.0, std::ceil(reach));
@@ -10259,7 +10785,6 @@ void FitPreviewCanvas(SettingsEditor& editor, double reach, double gap) {
 void ApplyPreviewMetrics(SettingsEditor& editor, TaskbarPreviewMetrics const& metrics) {
     auto& preview = editor.preview;
     preview.metrics = metrics;
-    // UpdateEditorPreview, below, refits the margin to the outline at the new band.
     FitPreviewCanvas(editor, preview.margin, preview.gap);
     auto number = [](double value) {
         wchar_t text[32]{};
@@ -10288,25 +10813,18 @@ void ApplyPreviewMetrics(SettingsEditor& editor, TaskbarPreviewMetrics const& me
     UpdateEditorPreview(editor);
 }
 
-// Two sliders end at what this taskbar's band can draw, and never below the saved value: a shorter taskbar clamps that
-// at runtime, and the editor must not rewrite it. Tray height reduction ends where the tray band keeps kMinTrayBand;
-// the dock corner radius at half the band, or half the tray's with Smaller tray, as far as MakeOutline rounds a corner.
-// `page` is the values being edited, for the drop.
 void UpdateSliderMaxima(SettingsEditor& editor, settingsjson::JsonObject const& saved,
                         settingsjson::JsonObject const& page) {
     double band = editor.preview.metrics.dockHeight;
     std::pair<size_t, double> const rows[]{
         {FieldIndex(L"trayReduction"), std::floor(band - kMinTrayBand)},
         {FieldIndex(L"cornerRadius"), std::floor((band - TrayDrop(ReadDockStyle(page), band)) / 2)}};
-    // A lower maximum coerces the slider, which is not an edit: the number beside it stays, and that is what saves. The
-    // slider keeps the value it was asked for and shows it again as far as a wider range allows, so nothing here moves it.
-    bool syncing = std::exchange(editor.syncing, true);
+    EditorSyncGuard guard(editor);
     for (auto [row, fit] : rows) {
         auto const& field = kSettingFields[row];
         editor.controls[row].slider.Maximum(std::clamp(std::max<double>(LocalInt(saved, field.key), fit),
                                                        double(field.minimum), double(field.maximum)));
     }
-    editor.syncing = syncing;
 }
 
 winrt::Windows::UI::Color PreviewHighlightColor(bool dark,bool highContrast) {
@@ -10317,7 +10835,6 @@ winrt::Windows::UI::Color PreviewHighlightColor(bool dark,bool highContrast) {
     return dark?winrt::Windows::UI::Color{32,255,255,255}:winrt::Windows::UI::Color{24,0,0,0};
 }
 
-// A sample's 1-DIP border, fading from top to bottom: the elevation border, or the native rim's model.
 Media::LinearGradientBrush PreviewRimBrush(std::array<winrt::Windows::UI::Color,2> const& colors) {
     Media::LinearGradientBrush rim;rim.StartPoint({0,0});rim.EndPoint({0,1});
     for(size_t stop=0;stop<2;++stop) {
@@ -10327,8 +10844,6 @@ Media::LinearGradientBrush PreviewRimBrush(std::array<winrt::Windows::UI::Color,
     return rim;
 }
 
-// The sample owns its brushes outright. Runtime retains native bindings and
-// animations, but both use the same fill and border rules.
 void ApplyPreviewButtonAppearance(SettingsEditor& editor) {
     if(!editor.valid) return;
     auto& preview=editor.preview;
@@ -10337,7 +10852,6 @@ void ApplyPreviewButtonAppearance(SettingsEditor& editor) {
     bool elevated=!contrast && editor.controls[FieldIndex(L"button.elevation")].input.as<Controls::ToggleSwitch>().IsOn();
     auto theme=contrast?DockTheme::Native:
         static_cast<DockTheme>(editor.controls[FieldIndex(L"theme")].input.as<Controls::ComboBox>().SelectedIndex());
-    // Under Liquid the hovered sample's highlight is the preview renderer's lens; the sample itself paints nothing.
     bool lensed=theme==DockTheme::Liquid && preview.renderer && !preview.unavailable &&
         editor.controls[FieldIndex(L"button.highlight")].input.as<Controls::ToggleSwitch>().IsOn();
     auto colors=elevated?std::array{kElevationBorder[dark][0],kElevationBorder[dark][1]}:ButtonRimColors(dark);
@@ -10349,7 +10863,6 @@ void ApplyPreviewButtonAppearance(SettingsEditor& editor) {
         auto button=preview.buttons[i];
         bool attention=i==3,visible=i==1 || attention,covered=lensed && i==1;
         if(button.Opacity()!=(visible?1.0:0.0)) button.Opacity(visible?1:0);
-        // The hovered sample takes the hover step; the attention sample keeps the alert fill under our border.
         auto color=covered?winrt::Windows::UI::Color{0,255,255,255}:attention && !contrast?kButtonAttentionTint:
             elevated?ElevationFill(dark,{.hovered=true}):PreviewHighlightColor(dark,contrast);
         auto brush=button.Background().try_as<Media::SolidColorBrush>();
@@ -10370,8 +10883,6 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
     auto& preview = editor.preview;
     if (!preview.canvas) return;
     try {
-        // Metrics/theme notifications can arrive after hiding or minimizing.
-        // They must not recreate a presenter for an invisible editor.
         if (!IsWindowVisible(editor.window) || IsIconic(editor.window)) {
             CloseEditorPreview(editor);
             return;
@@ -10397,8 +10908,6 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
         double step = buttonWidth + kPreviewSpacing, firstButton = kDockPadding + kPreviewSpacing;
         double trayWidth = kPreviewTray;
         auto pageValues = EditorPageValues(editor, 0);
-        // Alignment places the dock on the host, so only the layout and shape show here. Edge and Edge arc
-        // sit on the canvas bottom as a bottom taskbar sits on its screen edge.
         auto style = ReadDockStyle(pageValues);
         bool edge = style.shape != DockShape::Island;
         double radius = std::min(number(FieldIndex(L"cornerRadius")), dockHeight / 2);
@@ -10407,9 +10916,6 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
         double highlightPadding = number(FieldIndex(L"tray.highlightPadding"));
         double highlightRadius = number(FieldIndex(L"tray.highlightRadius"));
         double drop = TrayDrop(style, dockHeight);
-        // The tray bar wraps the tray content in the dock padding, like the live tray. The ends keep their gap beside the
-        // Start icon and the clock, the last tray item, and Separate's facing ends beside the last button's icon and the
-        // first tray glyph, 16 DIP tall at the tray content's edge, as placed below.
         IconBox buttonIcon{0, (dockHeight - preview.metrics.iconHeight) / 2, (dockHeight + preview.metrics.iconHeight) / 2};
         double iconInset = (buttonWidth - preview.metrics.iconWidth) / 2;
         DockContent content{buttonPadding, std::min(buttonCorner, buttonWidth / 2), highlightPadding, highlightRadius,
@@ -10418,15 +10924,10 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
                                     (dockHeight + drop - 34) / 2, (dockHeight + drop + 34) / 2},
                             IconBox{kDockPadding + iconInset, buttonIcon.top, buttonIcon.bottom},
                             IconBox{kDockPadding, (dockHeight + drop - 16) / 2, (dockHeight + drop + 16) / 2}};
-        // The preview has no host and grows its canvas to the dock, so FitDock gets a host with room for any dock and
-        // hands back the gap, Bar distance and curved tray end the settings ask for. The button area runs from the dock
-        // padding to the last button's edge.
         double buttons = 5 * step;
         auto fit = FitDock(INFINITY, buttons, trayWidth, style, radius, dockHeight, content);
         auto outline = PlacedOutline(fit, style, trayWidth, radius, dockHeight, false, content);
         double dockWidth = kDockPadding + buttons + fit.gap + trayWidth + kDockPadding;
-        // An outline that is not the hull clips the material, which the outer flares or the slanted walls widen past
-        // the dock band on both sides. The Border rounds and lines only the hull.
         bool clipped = OutlineKind(outline) != DrawnOutline::Kind::Hull;
         float flare = static_cast<float>(OutlineReach(outline, dockHeight));
         FitPreviewCanvas(editor, flare, fit.gap);
@@ -10456,7 +10957,6 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
             Controls::Canvas::SetTop(image, y + (dockHeight - preview.metrics.iconHeight) / 2);
         }
         constexpr double trayOffsets[]{0, 38, 66};
-        // The canvas bottom is the screen edge, so Smaller tray's band starts the drop below the dock's top.
         auto trayInsets=GetButtonInsets(TrayInsets({0,0},false,drop),dockHeight,highlightPadding);
         preview.trayHighlight.Width(28);
         preview.trayHighlight.Height(dockHeight-trayInsets.top-trayInsets.bottom);
@@ -10495,9 +10995,10 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
                 preview.renderer = std::move(renderer);
                 preview.glassPointer = std::make_unique<GlassPointerBinding>(preview.canvas, preview.canvas, preview.renderer);
             }
-            auto lens = DockLens(left, y, dockWidth, dockHeight, radius, outline, border,
-                                 ReadLiquidSettings(EditorPageValues(editor, 1)), 1);
-            if (toggle(FieldIndex(L"button.highlight"))) {  // The hovered sample's lens, at rest, without a blob.
+            auto previewOptics = ReadLiquidSettings(EditorPageValues(editor, 1));
+            ResolveBodyTintTheme(previewOptics, dark);
+            auto lens = DockLens(left, y, dockWidth, dockHeight, radius, outline, border, previewOptics, 1);
+            if (toggle(FieldIndex(L"button.highlight"))) {
                 auto sample = preview.buttons[1];
                 float cx = float(Controls::Canvas::GetLeft(sample) + buttonWidth / 2), cy = float(y + padding + buttonHeight / 2);
                 float corner = float(ButtonClipRadius(buttonWidth, buttonHeight, buttonCorner));
@@ -10512,21 +11013,6 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
             preview.renderer->SetHighlightTuning({float(number(FieldIndex(L"highlight.stiffness"))),
                                                   float(number(FieldIndex(L"highlight.damping"))),
                                                   float(number(FieldIndex(L"highlight.jumpWidths"))), 0});
-            if (lens.optics.shadowOpacity > 0) {
-                auto compositor = Hosting::ElementCompositionPreview::GetElementVisual(
-                    preview.liquidHost).Compositor();
-                // The mask shape is fixed at construction, so a new geometry rebuilds the shadow.
-                if (SetOutline(preview.shadowOutline, compositor, outline,
-                               {float(left), float(y), float(left + dockWidth), float(y + dockHeight)}))
-                    preview.shadow.reset();
-                if (!preview.shadow)
-                    preview.shadow = std::make_shared<GlassShadow>(
-                        preview.canvas, preview.material, preview.shadowOutline.geometry);
-                preview.shadow->Update({float(preview.width), float(preview.height)}, {}, lens.optics);
-            } else {
-                preview.shadow.reset();
-                preview.shadowOutline = {};
-            }
             if (!preview.renderer->UpdateGeometry(
                     {0, 0, preview.width, preview.height}, preview.width, preview.height, lens))
                 throw winrt::hresult_error(E_FAIL);
@@ -10541,8 +11027,6 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
         float borderWidth = (liquid && !preview.unavailable) || clipped ? 0 : border.width;
         preview.material.BorderBrush(Media::SolidColorBrush(border.color));
         preview.material.BorderThickness({borderWidth, borderWidth, borderWidth, borderWidth});
-        // The clip is the outline set in the material's DIP, and the border line is the live dock's composition
-        // stroke inside that clip, since the Border's own line would stop at the hull.
         auto materialVisual = Hosting::ElementCompositionPreview::GetElementVisual(preview.material);
         ShapeVisual materialLine{nullptr};
         if (clipped) {
@@ -10596,14 +11080,10 @@ void CloseEditorPreview(SettingsEditor& editor) {
     auto& preview=editor.preview;
     ++preview.foregroundRevision;
     preview.foregroundDirty=false;
-    // No UI delegate is queued by the capture job. Drain it before the window
-    // or mod can release the code that performs the capture.
     if(preview.foregroundSample.valid()) {
         try { preview.foregroundSample.get(); } catch (...) {}
     }
     preview.glassPointer.reset();
-    preview.shadow.reset();
-    preview.shadowOutline={};
     if (preview.renderer) {
         try {
             if (preview.liquidHost &&
@@ -10626,7 +11106,7 @@ struct LiquidMotionBatch {
     CompositionScopedBatch batch{nullptr};
     winrt::event_token completed{};
 };
-[[clang::no_destroy]] std::vector<LiquidMotionBatch> g_liquidMotionBatches;  // Owner thread only.
+[[clang::no_destroy]] std::vector<LiquidMotionBatch> g_liquidMotionBatches;
 winrt::event_token g_liquidRenderingToken{};
 bool g_liquidRenderingSubscribed{};
 unsigned g_liquidFinalFrames{};
@@ -10669,7 +11149,6 @@ void OnLiquidRendering() noexcept {
             if (root.retired || !root.measurementsReady || !root.dock.liquid)
                 continue;
             needed = true;
-            // Sample only optical geometry, never rediscover/rearrange the tree.
             PrepareLiquid(root, root.measurements);
         }
         if (g_liquidMotionBatches.empty()) {
@@ -10716,7 +11195,7 @@ CompositionScopedBatch BeginLiquidMotionBatch(const void* projectedAnimation) no
                    single && finite(single)) {
             compositor = single.Compositor();
         } else {
-            return nullptr;  // An expression/infinite animation never completes.
+            return nullptr;
         }
         batch = compositor.CreateScopedBatch(CompositionBatchTypes::Animation);
         token = batch.Completed([](auto const& sender, auto const&) noexcept {
@@ -10787,15 +11266,12 @@ void OnLayout(winrt::weak_ref<FrameworkElement> const& weak, bool notification=f
 void Refresh(Root& root);
 void RefreshTaskbarHeight();
 
-// ABI boundaries: raw IElementAnimatorOverrides arguments versus one-pointer
-// C++/WinRT projected objects passed by const reference.
 using HideAnimation_t = int(WINAPI*)(void*, void*, unsigned);
 using ProjectedAnimation_t = void(WINAPI*)(void*, const void*);
 HideAnimation_t HideAnimation_Original;
 ProjectedAnimation_t StartAnimation_Original;
 ProjectedAnimation_t HideCompleted_Original;
 
-// ---- Native animation hooks ---------------------------------------------
 uintptr_t CanonicalIdentity(FrameworkElement const& element) {
     winrt::com_ptr<::IUnknown> identity;
     winrt::check_hresult(static_cast<::IUnknown*>(winrt::get_abi(element))->QueryInterface(
@@ -10860,9 +11336,6 @@ void WithdrawTray(Root& root) {
 }
 
 void RestoreTrayIcons(Root& root);
-// Losing or replacing the association releases what was published and owned under the old HWND before the
-// handle is forgotten: the renderer captures that window, and RestoreTrayIcons finds its states by that key.
-// RestoreRoot keeps the association for a reversible fallback, so it is not routed through here.
 void DropTaskbar(Root& root) {
     StopLiquid(root);
     WithdrawTray(root);
@@ -10872,9 +11345,6 @@ void DropTaskbar(Root& root) {
 }
 
 bool ResolveTaskbar(Root& root, double host) {
-    // UWP lacks WinUI's ContentIslandEnvironment HWND accessor. Match one
-    // native taskbar by owner thread, full width and raster scale, once per
-    // refresh; publication below reuses this association.
     double scale = root.frame.XamlRoot().RasterizationScale();
     HWND match{}, window{};
     for (int i = 0; i < 4096 &&
@@ -11072,7 +11542,6 @@ TaskbarPreviewMetrics MeasureTaskbarPreview(HMONITOR monitor) {
     result.frameMeasured = true;
     result.dockHeight = std::max(1.0, result.frameHeight - 2 * kDockInnerMargin);
     if (g_busy) return result;
-    // XAML objects stay on the taskbar owner thread; only dimensions cross over.
     for (auto const& root : g_roots) {
         if (root.retired || root.taskbar != taskbar || !root.frame) continue;
         try {
@@ -11129,8 +11598,6 @@ void CollectTrayIconImages(
     }
 }
 
-// The union of an item's visible content in `root`'s DIP: images with a source, text, and whatever is named Icon,
-// which for Start is an AnimatedVisualPlayer. None while nothing shows.
 std::optional<winrt::Windows::Foundation::Rect> ContentBox(FrameworkElement const& item, UIElement const& root) {
     std::optional<winrt::Windows::Foundation::Rect> result;
     unsigned remaining = 256;
@@ -11160,19 +11627,12 @@ std::optional<winrt::Windows::Foundation::Rect> ContentBox(FrameworkElement cons
     return result;
 }
 
-// The last, or the first, visible tray item's content in `root`'s DIP. The items are the icon views named
-// NotifyItemIcon and SystemTrayIcon and the hidden icons' chevron, a SystemTray.ChevronIconView with no name (0.4.8:
-// without it the first tray icon read the item after the chevron, and the facing end cut the chevron). One whose
-// content ContentBox doesn't know counts as its own box rather than not at all. Show desktop's, the strip at the
-// tray's end, and any of no width don't count. Items are told apart by where they start: an app's icon can be far
-// larger than its slot, so its content may end past the tray.
 std::optional<winrt::Windows::Foundation::Rect> TrayItemBox(FrameworkElement const& tray, UIElement const& root, bool last) {
     std::optional<winrt::Windows::Foundation::Rect> found;
     auto visit = [&](auto&& self, FrameworkElement const& element, unsigned depth) -> void {
         if (!element || !depth || element.Visibility() != Visibility::Visible || element.Opacity() == 0) return;
         auto name = element.Name();
         auto type = winrt::get_class_name(element);
-        // This build names the strip's stack differently; its own type gives it away.
         if (name == L"ShowDesktopStack" || type == L"SystemTray.ShowDesktopButton") return;
         if (name == L"NotifyItemIcon" || name == L"SystemTrayIcon" || type == L"SystemTray.ChevronIconView") {
             if (element.ActualWidth() > 0) {
@@ -11372,8 +11832,6 @@ bool HasBrokenVisualStateGroups(FrameworkElement const& element) {
     return false;
 }
 
-// Observe the native groups once per button, including high contrast where the
-// private brush controller is released. A changed template replaces this owner.
 struct ButtonStateObserver {
     winrt::weak_ref<FrameworkElement> templateRoot;
     struct Group {
@@ -11397,9 +11855,6 @@ struct ButtonStateObserver {
             Attach(Media::VisualTreeHelper::GetChild(element,i).try_as<FrameworkElement>(),owner,depth-1);
     }
 
-    // Every group's current state, read once. Active* and MultiWindowActive are the foreground window's plate and
-    // Checked* a tray item whose flyout is open: both hold the plate at rest. Inactive* spells its a in lowercase, so
-    // the case-sensitive search leaves it out.
     ButtonStates Read() const {
         ButtonStates result;
         for (auto const& group : groups) {
@@ -11437,8 +11892,6 @@ winrt::Windows::Foundation::IInspectable ReadPlateLocalValue(
     if(auto expression=value.try_as<Data::BindingExpression>())
         binding=expression.ParentBinding();
     else if(value && winrt::get_class_name(value)==L"Windows.UI.Xaml.Data.BindingExpressionBase") {
-        // The template override path retains these bindings in XAML. Other
-        // callers can only retain the base value of this opaque expression.
         value=element.GetAnimationBaseValue(property);
     }
     return value;
@@ -11449,8 +11902,6 @@ enum class PlateProperty : size_t {
 };
 constexpr size_t kPlateProperties = size_t(PlateProperty::MinHeight) + 1;
 
-// Visual-state setters preserve underlying bindings/local values while native
-// taskbar states change the effective appearance. SetValue detaches bindings.
 struct PlateTemplateValues {
     Controls::Border element{nullptr};
     Controls::Control control{nullptr};
@@ -11492,8 +11943,6 @@ struct PlateTemplateValues {
         }
         if(!control || !Media::VisualTreeHelper::GetChildrenCount(control)) return {};
         auto root=Media::VisualTreeHelper::GetChild(control,0).as<FrameworkElement>();
-        // A distant ScrollViewer/ContentControl does not own the states of
-        // arbitrary content. Only use the named part's actual template owner.
         auto templateOwner=control.try_as<Controls::IControlProtected>();
         if(!templateOwner || templateOwner.GetTemplateChild(element.Name())!=element ||
            HasBrokenVisualStateGroups(root)) return {};
@@ -11647,7 +12096,6 @@ struct NativePlateFill : std::enable_shared_from_this<NativePlateFill> {
             }
             result=copy;
         } else {
-            // Unsupported native materials fall through to the dock's glass.
             result=Media::SolidColorBrush({0,0,0,0});
         }
         follow(result,brush,Media::Brush::TransformProperty(),L"Transform");
@@ -11721,8 +12169,6 @@ struct NativePlateFill : std::enable_shared_from_this<NativePlateFill> {
                 if(templateProperty && !brushStateOwner[i])
                     for(auto const& watch:stateChanging)
                         if(TouchesBrush(watch.first.CurrentState(),i,true,watch.first)) {
-                            // CurrentStateChanging can precede applying its brush.
-                            // Resolve its owner once the deferred refresh sees it.
                             brushStateOwner[i]=watch.first;
                             break;
                         }
@@ -11800,9 +12246,6 @@ struct NativePlateFill : std::enable_shared_from_this<NativePlateFill> {
     }
     void Attach(Controls::Border const& plate) {
         element=plate;
-        // Restore a whole-brush override when its group leaves it. The incoming
-        // value may already be applied when CurrentStateChanging is delivered.
-        // Color/opacity animations must retain the brush they already target.
         auto parent=Media::VisualTreeHelper::GetParent(plate).try_as<FrameworkElement>();
         for(unsigned depth=0;parent && depth<16;++depth) {
             if(!HasBrokenVisualStateGroups(parent))
@@ -11895,15 +12338,12 @@ void ApplyPlateFill(Root::StatePlate& state, float factor, bool borders) {
         state.fill->Attach(state.element);
     } else if (!state.fill->refreshSucceeded || state.fill->factor!=factor ||
                state.fill->borders!=borders) {
-        // Native changes are already observed by the brush/VSM callbacks.
-        // Reapply only a changed policy or a previously failed brush update.
         state.fill->factor=factor;
         state.fill->borders=borders;
         state.fill->Refresh();
     }
 }
 
-// The observer of a plate's owner: the tray plate's own, else its app button's. Null for a plate no button owns.
 ButtonStateObserver const* PlateObserver(Root const& root, Root::StatePlate const& state) {
     if (state.trayHighlight) return state.trayStates.get();
     auto source=std::find_if(root.sources.begin(),root.sources.end(),
@@ -11911,14 +12351,10 @@ ButtonStateObserver const* PlateObserver(Root const& root, Root::StatePlate cons
     return source!=root.sources.end() ? source->states.get() : nullptr;
 }
 
-// With Elevated highlights an observed app plate loses its native border for good; its native fill stays unless a
-// lens or our attached plate replaces it, and the alert fill always wins. A tray plate's one Border is the hover fill
-// itself, so it keeps every native brush unless ours stands in. High contrast keeps everything native.
 void ApplyPlateAppearance(Root const& root, Root::StatePlate& state, bool glass, bool highContrast, bool elevation) {
     auto observer=elevation && !highContrast ? PlateObserver(root,state) : nullptr;
     auto states=observer ? observer->Read() : ButtonStates{};
     bool ours=observer && state.rim && !states.attention;
-    // Our plate yields to the travelling highlight over it and returns at the step the states name.
     if(state.rim) state.rim.Opacity(!glass && ElevationShown(states) ? 1.f : 0.f);
     if(highContrast || !(glass || ours || (observer && !state.trayHighlight))) { RestorePlateFill(state); return; }
     ApplyPlateFill(state, glass || ours ? 0.f : 1.f, false);
@@ -11927,8 +12363,6 @@ void ApplyPlateAppearance(Root const& root, Root::StatePlate& state, bool glass,
 
 constexpr PlateProperty kPlateLayoutSlots[]{PlateProperty::Margin,PlateProperty::Height,PlateProperty::VerticalAlignment};
 
-// One owned plate property: through the template's state setter where the template manages it, else set on the element.
-// Nothing to do while the plate holds the value and, with a template, our setter is in place.
 void ApplyPlateProperty(Root::StatePlate& state, PlateProperty property,
                         winrt::Windows::Foundation::IInspectable const& value, bool differs) {
     auto const& values=state.templateValues;
@@ -11946,8 +12380,6 @@ void RestoreStatePlate(Root::StatePlate& state) {
         try {state.templateValues->Remove(property);}
         catch (...) {Wh_Log(L"[UWITEM] tray height limit restore failed hr=%08X",winrt::to_hresult().value);}
     }
-    // A rejected property restore must not strand other owned properties,
-    // the composition clip or the rim. Each attempt keeps its ownership check.
     try {
         if(state.templateValues && state.templateValues->Managed(PlateProperty::CornerRadius)) {
             state.templateValues->Remove(PlateProperty::CornerRadius);
@@ -12029,8 +12461,6 @@ void RestoreStatePlate(Root::StatePlate& state) {
     state.element = nullptr;
 }
 
-// Give up on one plate without losing track of it: RestoreStatePlate clears
-// element, but the blocked entry must keep identifying its plate.
 void BlockStatePlate(Root::StatePlate& state) {
     auto element = state.element;
     RestoreStatePlate(state);
@@ -12038,12 +12468,6 @@ void BlockStatePlate(Root::StatePlate& state) {
     state.blocked = true;
 }
 
-// Tray Agenda's elevated highlight: a flat fill under a 1-DIP gradient border, drawn by the compositor between the
-// native plate and its icon. The geometry follows the plate's size, inset half a DIP so the stroke lies inside it.
-// The fill's colour carries the rest, hover and pressed steps and the visual's opacity carries the hover, both over
-// Tray Agenda's 83 ms fill transition (its border snaps; ours fades with the fill). The first colour and opacity are
-// set before the fades attach, so a plate built for an already active or hovered button does not fade in.
-// The 1-DIP elevation border, top to bottom.
 CompositionLinearGradientBrush ElevationBorderBrush(Compositor const& compositor, bool dark) {
     auto gradient = compositor.CreateLinearGradientBrush();
     gradient.StartPoint({0, 0});
@@ -12053,7 +12477,6 @@ CompositionLinearGradientBrush ElevationBorderBrush(Compositor const& compositor
     return gradient;
 }
 
-// Tray Agenda's 83 ms transition as an implicit animation on one property.
 ImplicitAnimationCollection ElevationFadeOf(Compositor const& compositor, KeyFrameAnimation const& animation, PCWSTR property) {
     animation.InsertExpressionKeyFrame(1, L"this.FinalValue");
     animation.Duration(kElevationFade);
@@ -12085,13 +12508,11 @@ ShapeVisual ElevationPlate(Visual const& plateVisual, CompositionRoundedRectangl
     return visual;
 }
 
-// How a state plate is to look. Its adapter decides this from the measured pass and the configuration;
-// PrepareStatePlate applies it. Whether the plate is a tray highlight stays on the plate, which it never changes for.
 struct PlateLook {
-    DockInsets band{};  // Within the dock's background.
+    DockInsets band{};
     double corner{};
-    bool glass{};  // Under an accepted liquid lens: clipped to the band.
-    bool elevation{};  // Elevated highlights: our plate on the carrier, the native app-plate border hidden.
+    bool glass{};
+    bool elevation{};
     bool highContrast{};
 };
 
@@ -12100,7 +12521,6 @@ PlateLook ButtonPlateLook(DockInsets band, bool glassLayer) {
     return {band,g_buttonCornerRadius,glassLayer && !highContrast,g_buttonElevation && !highContrast,highContrast};
 }
 
-// Tray plates never take a lens; with Elevated highlights they carry our plate like app plates do.
 PlateLook TrayPlateLook(DockInsets band) {
     bool highContrast=HighContrastActive();
     return {band,g_trayHighlightRadius,false,g_buttonElevation && !highContrast,highContrast};
@@ -12115,13 +12535,7 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
         if (!parent) return;
         EnsurePlateTemplate(state);
         if(state.trayHighlight && !state.templateValues) return;
-        // Radius, layout and the glass clip describe one shape. Yield the plate
-        // if another writer changes it, before replacing our applied snapshots
-        // or resetting them on a glass/theme transition.
         auto geometryChanged=[&](PlateProperty property,bool changed) {
-            // Tray highlight controls deliberately take precedence over the
-            // native/local size policies used by different tray providers.
-            // VSM setters retain their latest underlying values for cleanup.
             if(state.trayHighlight) return false;
             return state.templateValues ? !state.templateValues->LocalUnchanged(property) : changed;
         };
@@ -12134,7 +12548,6 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
             Wh_Log(L"[UWITEM] external state plate geometry retained");
             return;
         }
-        // A hidden fill without a clip is the travelling highlight's and stays as its committer left it.
         if (!look.glass && state.clip) {
             auto owner=state.buttonOwner;
             RestoreStatePlate(state);
@@ -12142,8 +12555,6 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
             state.buttonOwner=owner;
             EnsurePlateTemplate(state);
         }
-        // Rounding is a native Border property; do not crop or stretch ordinary
-        // hover/active plates just to change their corner radius.
         if (!state.cornersOwned) {
             state.originalCorners = ReadPlateLocalValue(
                 plate,Controls::Border::CornerRadiusProperty(),state.originalCornerBinding);
@@ -12152,8 +12563,6 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
         state.appliedCorners = {look.corner,look.corner,look.corner,look.corner};
         ApplyPlateProperty(state,PlateProperty::CornerRadius,winrt::box_value(state.appliedCorners),
                            plate.CornerRadius()!=state.appliedCorners);
-        // Elevated highlights: our plate on the carrier (a tray plate, or an observed app button's BackgroundElement),
-        // never on a child visual someone else holds. A theme flip recreates it in the other colours.
         auto observer=look.elevation ? PlateObserver(root,state) : nullptr;
         bool carrier=observer && (state.trayHighlight || plate.Name()==L"BackgroundElement");
         if(state.rim && !carrier) {
@@ -12168,7 +12577,7 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
                 bool held=Hosting::ElementCompositionPreview::GetElementChildVisual(plate)==state.rim;
                 if(held) Hosting::ElementCompositionPreview::SetElementChildVisual(plate,nullptr);
                 state.rim=nullptr; state.rimGeometry=nullptr; state.rimFill=nullptr; state.rimThemeReady=false;
-                if(!held) { BlockStatePlate(state); return; }  // Another owner replaced ours: never overwrite it.
+                if(!held) { BlockStatePlate(state); return; }
             }
             if(!state.rim && !Hosting::ElementCompositionPreview::GetElementChildVisual(plate)) {
                 state.rim=ElevationPlate(Hosting::ElementCompositionPreview::GetElementVisual(plate),
@@ -12182,11 +12591,7 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
                 state.rimFill.Color(ElevationFill(theme==ElementTheme::Dark,states));
             }
         }
-        // Native fills stay unless a lens or our plate replaces them; ApplyPlateAppearance has the border rule and
-        // shows or hides our plate (hidden under the travelling highlight).
         ApplyPlateAppearance(root,state,state.fillHidden,look.highContrast,look.elevation);
-        // Size the background in its native layout slot. Its owner, icons,
-        // horizontal margins and native transforms are untouched.
         auto transform=root.dock.background.TransformToVisual(parent);
         auto slot=Controls::Primitives::LayoutInformation::GetLayoutSlot(plate);
         if(slot.Height<=0) return;
@@ -12324,8 +12729,6 @@ void RestoreStatePlates(Root& root) {
     root.hover = {};
 }
 
-// Accepted primary plates and their native button owners. Lens packing returns
-// this plan without changing XAML; only a successful renderer update commits it.
 using ButtonGlassSources = std::vector<std::pair<Controls::Border,uintptr_t>>;
 
 bool CommitButtonGlass(Root& root, ButtonGlassSources const& accepted={}) {
@@ -12340,13 +12743,8 @@ bool CommitButtonGlass(Root& root, ButtonGlassSources const& accepted={}) {
                         (source.second && source.second==state.buttonOwner);
                 });
             if(!glass && state.clip) {
-                // Release glass-only clip/rim/fill while retaining configured
-                // native rounding/padding. Other plates still restore if one fails.
                 PrepareStatePlate(root,state,ButtonPlateLook(root.measurements.plateInsets(),false));
             } else if(glass!=state.fillHidden) {
-                // The highlight over a plate is the one policy PrepareStatePlate has not applied: hide the plate's fill
-                // and our rim beneath it, or bring them back. Unchanged plates keep the look it gave them, without
-                // re-reading their visual states on every liquid frame.
                 ApplyPlateAppearance(root,state,glass,highContrast,g_buttonElevation && !highContrast);
                 Wh_Log(L"[UWHOVER] cover owner=%p tray=%d glass=%d",reinterpret_cast<void*>(state.buttonOwner),state.trayHighlight,glass);
             }
@@ -12384,7 +12782,6 @@ bool Prepare(FrameworkElement element, OwnedTranslation& owned) {
         return owned.element == element && StillOwned(owned);
     }
     auto original = element.Translation();
-    // Only try an idle translation channel. Never replace RenderTransform.
     if (original != float3{}) {
         Wh_Log(L"[UWPOS] existing translation element=%p value=%.3f,%.3f,%.3f",
                winrt::get_abi(element), original.x, original.y, original.z);
@@ -12402,7 +12799,6 @@ bool EligibleSlot(double x, double width, double host) {
 }
 
 Root::Source::Life NextLife(Root::Source::Life current, Root::Source::Life event, bool cancelled) {
-    // Exit animations also call StartAnimation. They must not revive a hiding source.
     if (event == Root::Source::Life::Active && current == Root::Source::Life::Hiding && !cancelled)
         return current;
     return event;
@@ -12411,10 +12807,7 @@ Root::Source::Life NextLife(Root::Source::Life current, Root::Source::Life event
 void RestoreGlass(Root& root) {
     auto& dock=root.dock;
     StopLiquid(root);
-    dock.shadow.reset();
     if (!dock.material && !dock.attachedVisual) return;
-    // Restore independently: an unavailable element must not prevent the clip
-    // or the other brush from being restored. Preserve later external writes.
     if (dock.material) for (bool stroke : {false, true}) {
         try {
             auto rectangle = stroke ? dock.stroke : dock.fill;
@@ -12452,8 +12845,6 @@ ShapeVisual GlassHighlights(CompositionGeometry const& outline,
     auto compositor = outline.Compositor();
     auto visual = compositor.CreateShapeVisual();
     visual.RelativeSizeAdjustment({1, 1});
-    // Liquid draws the reference shader's 1.5-pixel, top-biased inner stroke.
-    // A second Composition outline changes both its width and color profile.
     if (theme == DockTheme::Glass || theme == DockTheme::Frosted) {
         auto sheen = compositor.CreateLinearGradientBrush();
         sheen.StartPoint({0, 0});
@@ -12471,15 +12862,13 @@ ShapeVisual GlassHighlights(CompositionGeometry const& outline,
         rim.ColorStops().Append(compositor.CreateColorGradientStop(
             0.75f, Color{25, 255, 255, 255}));
         rim.ColorStops().Append(compositor.CreateColorGradientStop(1, Color{100, 255, 255, 255}));
-        // Share the live clip geometry; no independent resize animation or layout.
         auto shape = compositor.CreateSpriteShape(outline);
         shape.FillBrush(sheen);
         shape.StrokeBrush(rim);
-        shape.StrokeThickness(2); // Outer half is clipped, leaving a 1-DIP inner rim.
+        shape.StrokeThickness(2);
         visual.Shapes().Append(shape);
     }
     if (border.width > 0) {
-        // Liquid shows this only after StopLiquid restores it; its shader draws the line meanwhile.
         auto line = compositor.CreateSpriteShape(outline);
         line.StrokeBrush(compositor.CreateColorBrush(border.color));
         line.StrokeThickness(border.width * 2);
@@ -12523,7 +12912,6 @@ void PrepareGlass(Root& root) {
             throw winrt::hresult_error(E_NOTIMPL, L"Background tree or child visual unavailable");
         auto originalFill = fill.ReadLocalValue(Shapes::Shape::FillProperty());
         auto originalStroke = stroke.ReadLocalValue(Shapes::Shape::FillProperty());
-        // Do not turn a binding expression into a captured constant on restore.
         for (auto const& value : {originalFill, originalStroke})
             if (value && value != DependencyProperty::UnsetValue() && !value.try_as<Media::Brush>())
                 throw winrt::hresult_error(E_NOTIMPL, L"Background brush binding retained");
@@ -12536,7 +12924,6 @@ void PrepareGlass(Root& root) {
             material = GlassMaterial(frosted, dark);
         }
         auto highlights = GlassHighlights(dock.outline.geometry, g_theme, dark, g_dockBorder);
-        // The highlights sit in a layer the travelling plate joins under Glass and Frosted.
         auto layer = highlights.Compositor().CreateContainerVisual();
         layer.RelativeSizeAdjustment({1, 1});
         layer.Children().InsertAtTop(highlights);
@@ -12558,7 +12945,6 @@ void PrepareGlass(Root& root) {
         root.hoverPointer.reset();
         root.pointerOver = false;
         if (!native && g_buttonHighlight && root.frame) {
-            // The tray frame is the frame's sibling, so the pointer is observed on their parent (as the liquid renderer's is).
             auto pointerSource = Media::VisualTreeHelper::GetParent(root.frame).try_as<UIElement>();
             root.hoverPointer = std::make_unique<DockPointerBinding>(
                 pointerSource ? pointerSource : root.frame.as<UIElement>(), root.taskbar);
@@ -12573,8 +12959,6 @@ void PrepareGlass(Root& root) {
     }
 }
 
-// What the travelling plate covers under Glass and Frosted: the plate it is on while a plate is hovered or the pointer
-// rests over the dock. A button requesting attention keeps its alert fill; only the plate's border travels over it.
 ButtonGlassSources HoverPlateAccepted(Root const& root) {
     auto const& hover = root.hover;
     if (!root.dock.hoverPlate.visual || !hover.plate || hover.attention || !(hover.live || root.pointerOver)) return {};
@@ -12599,31 +12983,36 @@ void StopLiquid(Root& root) {
         dock.liquid->Stop();
         dock.liquid.reset();
     }
-    CommitButtonGlass(root, HoverPlateAccepted(root));  // The renderer's glass goes; the travelling plate's stays.
+    CommitButtonGlass(root, HoverPlateAccepted(root));
 }
 
 DWORD LiquidRetryDelay(unsigned failures) {
     return 1000u << std::min(failures, 5u);
 }
 
-// Source discovery/recovery is deliberately slower than presentation. Re-arming
-// an existing id restarts it, so keep this timer independent of layout refreshes.
 void ArmLiquidTimer() {
     if (g_liquidTimerArmed || !g_dispatch) return;
     if (SetTimer(g_dispatch, kLiquidTimerId, 250, nullptr))
         g_liquidTimerArmed = true;
 }
 
+constexpr unsigned kMaxLiquidRetries = 6;
+
 void ScheduleLiquidRetry(OwnedDock& dock, HRESULT error) {
-    DWORD delay = LiquidRetryDelay(dock.liquidFailures++);
+    unsigned attempt = dock.liquidFailures++;
+    if (attempt >= kMaxLiquidRetries) {
+        dock.liquidRetryAt = 0;
+        Wh_Log(L"[UWLIQUID] transparent fallback hr=%08X; pausing retries after %u failures",
+               error, dock.liquidFailures);
+        return;
+    }
+    DWORD delay = LiquidRetryDelay(attempt);
     dock.liquidRetryAt = GetTickCount64() + delay;
     ArmLiquidTimer();
     Wh_Log(L"[UWLIQUID] transparent fallback hr=%08X; retry in %lu ms",
            error, delay);
 }
 
-// Closing a started Windows.Graphics.Capture session leaves one frame of the item's size in the
-// process until it exits.
 struct LiquidHandoff {
     // ponytail: a fixed wait. A rebuild that keeps failing past the retry back-off (1 s, 2 s, 4 s)
     // misses it and pays the old cost; release when that taskbar's rebuilt Root gives up instead.
@@ -12663,7 +13052,7 @@ struct LiquidHandoff {
         ReleaseVector(held);
     }
 };
-[[clang::no_destroy]] LiquidHandoff g_liquidHandoff;  // Owner thread only.
+[[clang::no_destroy]] LiquidHandoff g_liquidHandoff;
 
 double LinearColor(BYTE channel) {
     double value = channel / 255.0;
@@ -12792,8 +13181,6 @@ void PrepareTrayIcon(FrameworkElement const& element, Controls::Image const& ima
         }
         if (!UpdateTrayIconGeometry(next)) return;
         Hosting::ElementCompositionPreview::SetElementChildVisual(element, next.overlay);
-        // VisualSurface renders SourceVisual as its root, ignoring its own opacity.
-        // Hide the native image only after the replacement is ready to draw.
         next.originalVisual.Opacity(0);
         next.opacityOwned = true;
         if (next.custom[0] || next.custom[1]) ArmLiquidTimer();
@@ -12929,8 +13316,8 @@ struct ForegroundSampleResult {
 };
 std::mutex g_foregroundResultsMutex;
 std::vector<std::unique_ptr<ForegroundSampleResult>> g_foregroundResults;
-uint64_t g_configurationGeneration{}; // Taskbar UI thread; workers copy request values.
-unsigned g_fadeDockRoots{}; // Taskbar UI thread: how many of the next roots fade their dock in (the ones Save & apply rebuilds).
+uint64_t g_configurationGeneration{};
+unsigned g_fadeDockRoots{};
 
 bool SampleRegionLuminance(uint32_t const* pixels, int width, int height,
                            RECT const& region, double& luminance) {
@@ -13052,7 +13439,6 @@ void UpdatePreviewForeground(SettingsEditor& editor) {
             if(preview.foregroundSampleRevision==preview.foregroundRevision)
                 for(size_t i=0;i<samples.size();++i) {
                     if(!std::isfinite(samples[i])) continue;
-                    // Window 0 reacts to each sample. Revisions order them; ticks can repeat.
                     preview.foregroundTones[i].Feed(samples[i],preview.foregroundSampleRevision,0);
                     auto color=ForegroundColor(preview.foregroundTones[i].light);
                     if(i==0) preview.clock.Foreground(Media::SolidColorBrush(color));
@@ -13068,7 +13454,6 @@ void UpdatePreviewForeground(SettingsEditor& editor) {
         for(size_t i=0;i<elements.size();++i) {
             RECT region{};
             if(!ElementSampleRegion(editor.content,elements[i],request.bounds,editor.dpi,region)) return;
-            // Do not adapt the preview to another window covering its sample.
             POINT middle{region.left+(region.right-region.left)/2,region.top+(region.bottom-region.top)/2};
             auto visible=WindowFromPoint(middle);
             if(!visible || GetAncestor(visible,GA_ROOT)!=editor.window) return;
@@ -13107,7 +13492,7 @@ DWORD WINAPI ForegroundSampleWorker(void* raw) {
     return 0;
 }
 
-constexpr std::chrono::milliseconds kForegroundFadeMs{180}; // The adaptive text colour cross-fade.
+constexpr std::chrono::milliseconds kForegroundFadeMs{180};
 void SetForegroundColor(Root::ForegroundState& state, bool fade) {
     auto target = ForegroundColor(state.tone.light);
     try {
@@ -13125,7 +13510,7 @@ void SetForegroundColor(Root::ForegroundState& state, bool fade) {
             duration.Type = DurationType::TimeSpan;
             duration.TimeSpan = winrt::Windows::Foundation::TimeSpan(kForegroundFadeMs);
             color.Duration(duration);
-            animation::CubicEase ease; // The same ease-out the editor and the lead use.
+            animation::CubicEase ease;
             ease.EasingMode(animation::EasingMode::EaseOut);
             color.EasingFunction(ease);
             animation::Storyboard storyboard;
@@ -13363,11 +13748,7 @@ void PrepareForeground(Root& root, FrameworkElement const& buttons,
     }
 }
 
-// A plate's two rounded rectangles in the dock background's space at `scale`: its native Border and the clip
-// PrepareStatePlate installed, or the Border itself where no clip exists (the travelling highlight needs none).
-// TransformToVisual carries native transforms; separate native and clip bounds retain the same inset shape. Nothing
-// for a plate that is not laid out or too small.
-struct PlateRects { float4 native, clip, radii; float3 shape; };  // shape: native y over x, clip radius x and y.
+struct PlateRects { float4 native, clip, radii; float3 shape; };
 std::optional<PlateRects> DockSpaceRects(Root const& root, Controls::Border const& plate,
                                          CompositionRoundedRectangleGeometry const& clipGeometry, double scale) {
     auto transform = plate.TransformToVisual(root.dock.background);
@@ -13408,7 +13789,6 @@ std::optional<PlateRects> DockSpaceRects(Root const& root, Controls::Border cons
         {float(yScale/xScale),float(clipRadius.x*xScale*scale),float(clipRadius.y*yScale*scale)}};
 }
 
-// Lets the renderer follow a plate's own native motion: its probe samples the button visual's offset per frame.
 void TrackPlateLens(Root const& root, uint32_t index, Root::Source const& source, Controls::Border const& plate,
                     CompositionRoundedRectangleGeometry const& clipGeometry, Visual const& anchorVisual) {
     auto button = source.element.get();
@@ -13434,8 +13814,6 @@ bool AppendPlateLens(Root const& root, LiquidRenderer::LensConstants& lens, doub
         root.statePlates.begin(), root.statePlates.end(),
         [&](auto const& candidate) { return candidate.element == plate; });
     if (owned == root.statePlates.end() || !owned->clipGeometry) return false;
-    // Border minima can exceed the styled height. Do not turn a one-DIP
-    // padded band into a larger glass lens using that minimum layout size.
     if(owned->layoutOwned && !ButtonLensFits(plate.ActualWidth(),owned->appliedHeight)) return false;
     auto rects = DockSpaceRects(root, plate, owned->clipGeometry, scale);
     if (!rects) return false;
@@ -13445,10 +13823,6 @@ bool AppendPlateLens(Root const& root, LiquidRenderer::LensConstants& lens, doub
     return true;
 }
 
-// The travelling highlight under Liquid: one lens, packed first, on the plate under the pointer or the last one it
-// was on. Its shape marker (native y over x below 0) tells the shader to unite the clip with the pointer blob the
-// renderer writes into the native-rect slot; lensFades carries hovered-now, the theme and the DIP scale, and the
-// renderer fades the lens itself. Returns the plate whose own fill and rim the lens stands in for while hovered.
 ButtonGlassSources AppendHoverLens(Root const& root, LiquidRenderer::LensConstants& lens, double scale,
                                    Visual const& anchorVisual) {
     auto const& hover = root.hover;
@@ -13457,15 +13831,13 @@ ButtonGlassSources AppendHoverLens(Root const& root, LiquidRenderer::LensConstan
     float4 tint{kButtonAttentionTint.R / 255.0f, kButtonAttentionTint.G / 255.0f, kButtonAttentionTint.B / 255.0f,
                 hover.attention ? 1.f : 0.f};
     if (!hover.plate) {
-        // No plate yet, or none left to rest on: the blob alone follows the pointer over the dock (Q40). The clip slot
-        // carries the plate band's half height for the blob's size; the renderer makes the lens a circle at the pointer.
         auto insets = root.measurements.plateInsets();
         float half = float((root.measurements.dockHeight - insets.top - insets.bottom) / 2 * scale);
         if (half <= 0) return {};
         auto index = StoreLens(lens, {-1e4f, -1e4f, 0, 0}, {-1e4f, -1e4f, 0, half}, {0, 0, 0, 0}, {-1.f, 0, 0, 0}, tint, 0.f);
         lens.lensFades[index][2] = dark ? 1.f : 0.f;
         lens.lensFades[index][3] = float(scale);
-        if (root.dock.liquid) root.dock.liquid->TrimLensProbes(index);  // No plate to follow: a stale probe must not place it.
+        if (root.dock.liquid) root.dock.liquid->TrimLensProbes(index);
         return {};
     }
     auto owned = std::find_if(root.statePlates.begin(), root.statePlates.end(),
@@ -13478,8 +13850,6 @@ ButtonGlassSources AppendHoverLens(Root const& root, LiquidRenderer::LensConstan
     lens.lensFades[index][1] = hover.live ? 1.f : 0.f;
     lens.lensFades[index][2] = dark ? 1.f : 0.f;
     lens.lensFades[index][3] = float(scale);
-    // An app plate's lens follows its button's native motion through a probe; a tray plate has no button visual, and
-    // the probe slot the last app button left would place the lens there.
     bool tracked = false;
     if (!hover.tray) {
         auto source = std::find_if(root.sources.begin(), root.sources.end(),
@@ -13488,20 +13858,13 @@ ButtonGlassSources AppendHoverLens(Root const& root, LiquidRenderer::LensConstan
         if (tracked) TrackPlateLens(root, index, *source, hover.plate, owned->clipGeometry, anchorVisual);
     }
     if (!tracked && root.dock.liquid) root.dock.liquid->TrimLensProbes(index);
-    // The lens stands in for the plate while a plate is hovered or the pointer rests over the taskbar; once it leaves,
-    // the plate's own fill and rim return at once while the lens fades.
     return hover.live || root.pointerOver ? ButtonGlassSources{{hover.plate, hover.owner}} : ButtonGlassSources{};
 }
 
-// Which plate the pointer is on, read from the observed visual states: an included app button's primary plate, else
-// a tray plate. With none hovered the last plate stays as the highlight's resting place and `live` drops; a plate
-// that is gone leaves nothing to rest on. Returns whether the highlight's target changed.
 bool UpdateHover(Root& root) {
     Root::Hover next = root.hover;
     next.live = false;
     bool found = false;
-    // A visual state can keep saying hovered after the pointer has gone (seen live on a foreground button): with the
-    // pointer binding in place, a hover counts only while the pointer is over the taskbar.
     bool pointerPresent = root.pointerOver || !root.hoverPointer;
     if (pointerPresent) for (auto const& source : root.sources) {
         if (!source.included || source.life == Root::Source::Life::Retired || !source.plate || !source.states) continue;
@@ -13523,7 +13886,7 @@ bool UpdateHover(Root& root) {
         auto plate = std::find_if(root.statePlates.begin(), root.statePlates.end(),
                                   [&](auto const& candidate) { return candidate.element == next.plate && !candidate.blocked; });
         if (plate == root.statePlates.end()) next = {};
-        else {  // At rest the highlight shows the hover step; the alert tint follows the button's current state.
+        else {
             auto observer = PlateObserver(root, *plate);
             next.pressed = false;
             next.attention = observer && observer->Read().attention;
@@ -13533,7 +13896,7 @@ bool UpdateHover(Root& root) {
                    next.pressed != root.hover.pressed || next.attention != root.hover.attention;
     root.hover = next;
     if (changed) {
-        std::wstring states;  // The state names behind the change, for the log.
+        std::wstring states;
         auto plate = std::find_if(root.statePlates.begin(), root.statePlates.end(),
                                   [&](auto const& candidate) { return candidate.element == next.plate; });
         if (auto observer = plate != root.statePlates.end() ? PlateObserver(root, *plate) : nullptr)
@@ -13547,10 +13910,6 @@ bool UpdateHover(Root& root) {
     return changed;
 }
 
-// Glass and Frosted: the travelling highlight as one Composition shape in the glass layer, Phase 2's fill and border,
-// its edges sprung toward the hovered plate (the leading edge at twice the stiffness) or snapped and faded in past
-// the jump distance, from hidden, or with animation effects off. It fades out once no plate is hovered and the
-// pointer has left the dock. The hovered plate's own fill and rim hide beneath it through CommitButtonGlass.
 void UpdateHoverPlate(Root& root) {
     auto& dock = root.dock;
     auto& plate = dock.hoverPlate;
@@ -13582,7 +13941,6 @@ void UpdateHoverPlate(Root& root) {
             plate.edges = compositor.CreatePropertySet();
             for (auto name : {L"left", L"right", L"top", L"bottom"}) plate.edges.InsertScalar(name, 0);
             plate.geometry = compositor.CreateRoundedRectangleGeometry();
-            // Half a DIP in, so the 1-DIP stroke lies inside the edges.
             auto offset = compositor.CreateExpressionAnimation(L"Vector2(edges.left + 0.5, edges.top + 0.5)");
             offset.SetReferenceParameter(L"edges", plate.edges);
             plate.geometry.StartAnimation(L"Offset", offset);
@@ -13620,7 +13978,7 @@ void UpdateHoverPlate(Root& root) {
                     plate.edges.StopAnimation(kEdges[e]);
                     plate.edges.InsertScalar(kEdges[e], target[e]);
                 }
-                if (jump && plate.shown) {  // Teleport, then fade in over 150 ms.
+                if (jump && plate.shown) {
                     plate.visual.StopAnimation(L"Opacity");
                     plate.visual.Opacity(0);
                     plate.shown = false;
@@ -13658,20 +14016,27 @@ void UpdateHoverPlate(Root& root) {
 void PrepareLiquid(Root& root, Measurements const& m) {
     auto& dock = root.dock;
     if (g_theme != DockTheme::Liquid) {
-        dock.shadow.reset();
         StopLiquid(root);
         dock.liquidRetryAt = 0;
         dock.liquidFailures = 0;
         return;
     }
     if (!dock.highlights || !root.taskbar || !root.publishedShift) {
-        dock.shadow.reset();
         StopLiquid(root);
         return;
     }
     if (dock.liquidRetryAt && GetTickCount64() < dock.liquidRetryAt) {
         StopLiquid(root);
         return;
+    }
+    if (!dock.liquid && dock.liquidFailures >= kMaxLiquidRetries) {
+        RECT currentRect{};
+        if (!GetWindowRect(root.taskbar, &currentRect) || EqualRect(&currentRect, &dock.lastLiquidRect)) {
+            StopLiquid(root);
+            return;
+        }
+        dock.liquidFailures = 0;
+        dock.liquidRetryAt = 0;
     }
     // Startup discovery arrives through SendMessage/WH_CALLWNDPROC. WinRT
     // rejects compositor setup from that input-synchronous call (8001010D).
@@ -13683,16 +14048,6 @@ void PrepareLiquid(Root& root, Measurements const& m) {
         return;
     }
     try {
-        if (g_liquidSettings.shadowOpacity > 0) {
-            if (!dock.shadow) {
-                auto parent = Media::VisualTreeHelper::GetParent(dock.background).try_as<Controls::Panel>();
-                if (!parent) throw winrt::hresult_error(E_NOTIMPL, L"Shadow parent unavailable");
-                dock.shadow = std::make_shared<GlassShadow>(parent, dock.background, dock.outline.geometry);
-            }
-            auto offset = dock.background.ActualOffset();
-            dock.shadow->Update({float(dock.background.ActualWidth()), float(dock.background.ActualHeight())},
-                                {offset.x, offset.y}, g_liquidSettings);
-        } else dock.shadow.reset();
         double scale = root.frame.XamlRoot().RasterizationScale();
         RECT taskbarRect{};
         if (!GetWindowRect(root.taskbar, &taskbarRect))
@@ -13704,8 +14059,6 @@ void PrepareLiquid(Root& root, Measurements const& m) {
         auto anchorElement = root.anchor.get();
         if (!anchorElement)
             throw winrt::hresult_error(E_PENDING, L"Optical anchor unavailable");
-        // Start's native motion and our compositor-driven parent translation
-        // match the dock expression, independently of app order or dragging.
         double dockLeft = anchorElement.TransformToVisual(dock.background)
                               .TransformPoint({0, 0}).X - kDockPadding;
         double dockWidth = 2 * (m.center - dockLeft);
@@ -13723,7 +14076,6 @@ void PrepareLiquid(Root& root, Measurements const& m) {
             }
             renderer->FollowDock(dock.geometry);
             dock.liquid = std::move(renderer);
-            // The tray frame is the frame's sibling (see Refresh), so the pointer is observed on their parent.
             auto pointerSource = Media::VisualTreeHelper::GetParent(root.frame).try_as<UIElement>();
             root.glassPointer = std::make_unique<GlassPointerBinding>(
                 pointerSource ? pointerSource : root.frame.as<UIElement>(), dock.background, dock.liquid);
@@ -13734,14 +14086,16 @@ void PrepareLiquid(Root& root, Measurements const& m) {
             attached = true;
         }
         double dockHeight = m.visibleDockHeight();
+        auto dockOptics = g_liquidSettings;
+        ResolveBodyTintTheme(dockOptics, root.dock.background.ActualTheme() == ElementTheme::Dark);
         auto lens = DockLens(dockLeft, m.insets.top, dockWidth, dockHeight, EffectiveDockRadius(dockWidth, dockHeight),
-                             m.outline, g_dockBorder, g_liquidSettings, scale);
-        // The hover lens is the only button lens; a handed-over renderer's other probes go.
+                             m.outline, g_dockBorder, dockOptics, scale);
         auto accepted = AppendHoverLens(root, lens, scale,
                                         Hosting::ElementCompositionPreview::GetElementVisual(anchorElement));
         root.pointerOverCommitted = root.pointerOver;
         dock.liquid->TrimLensProbes(lens.lensCount);
         dock.liquid->SetHighlightTuning(g_highlightTuning);
+        dock.lastLiquidRect = taskbarRect;
         if (!dock.liquid->UpdateGeometry(
                 taskbarRect, pixelWidth, pixelHeight, lens, float(scale)))
             throw winrt::hresult_error(E_FAIL, L"Liquid renderer unavailable");
@@ -13749,11 +14103,10 @@ void PrepareLiquid(Root& root, Measurements const& m) {
         if(!CommitButtonGlass(root, accepted))
             throw winrt::hresult_error(E_FAIL, L"Button appearance unavailable");
         dock.liquidRetryAt = 0;
-        dock.liquidFailures = 0;
+        if (dock.liquid->HasPresented()) dock.liquidFailures = 0;
         ArmLiquidTimer();
     } catch (...) {
         HRESULT error = winrt::to_hresult().value;
-        dock.shadow.reset();
         StopLiquid(root);
         ScheduleLiquidRetry(dock, error);
     }
@@ -13811,8 +14164,6 @@ bool PrepareDock(OwnedDock& dock, FrameworkElement background,
     dock.outline = outline;
     visual.Clip(clip);
     if (dock.fadeIn) {
-        // Save & apply tore the old dock down; this one appears, so 150 ms of opacity hides the cut. Opacity only,
-        // so it also runs with animation effects off; the liquid renderer's root is a child visual, so it fades too.
         dock.fadeIn = false;
         auto fade = compositor.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(0, 0);
@@ -13865,21 +14216,14 @@ bool IncludeSource(bool eligible, Root::Source::Life life) {
 
 double BoundaryThreshold(double& overhang, double start, double buttons,
                          double width, double localTrayLeft) {
-    // Native left = min((width-buttons)/2, rightLimit-buttons). The two
-    // branches meet at left = width-rightLimit. Learn rightLimit only where
-    // native layout is constrained; retain its tray-relative offset on exit.
     if (start - (width - buttons) / 2 < -1)
         overhang = start + buttons - localTrayLeft;
     else if (std::isfinite(overhang) && width - localTrayLeft - overhang > start + 1)
-        // A centered layout must be on the centered side of the learned limit.
-        // A transient measurement or changed tray can invalidate that limit;
-        // retaining it would permanently shift the tray into the app buttons.
         overhang = NAN;
     return std::isfinite(overhang) ? width - localTrayLeft - overhang : -width;
 }
 
 std::wstring EdgeExpression(bool buttons = false) {
-    // No retiring right edge feeds the parent: it would add a second reflow.
     if (buttons)
         return L"Vector3(geometry.shift + " + Correction() +
                L", geometry.vertical, 0)";
@@ -13887,17 +14231,10 @@ std::wstring EdgeExpression(bool buttons = false) {
            L", geometry.minX, geometry.maxX), geometry.trayVertical, 0)";
 }
 
-// The hull's left edge in hull DIP: the smaller of Start's animated edge (its handout Offset.X carried into the
-// strip, less the padding) and the eased layout-final edge metrics.lead. Growth makes lead the smaller, so the
-// hull reaches the new layout as it is laid out; a shrink makes lead the larger, so the hull follows Start's slide.
 std::wstring HullLeft() {
     return L"Min(" + StripOrigin() + L" + anchor.Offset.X - geometry.padding, geometry.lead)";
 }
 
-// Drives the hull's Offset and Size off `metrics` and Start's handout Visual. Windows lays a new button out at its
-// final slot and fades it in there about 300 ms before it slides Start, so a hull that only followed Start would
-// leave that slot outside the dock; the lead term covers it. The hull is symmetric about geometry.center, so one
-// left edge places both ends.
 void BindHull(CompositionRoundedRectangleGeometry const& hull, CompositionPropertySet const& metrics,
               Visual const& anchor) {
     auto compositor = hull.Compositor();
@@ -13912,11 +14249,8 @@ void BindHull(CompositionRoundedRectangleGeometry const& hull, CompositionProper
     hull.StartAnimation(L"Size", size);
 }
 
-constexpr std::chrono::milliseconds kLeadDuration{333}; // Windows' reposition animation, so the two motions pace alike.
+constexpr std::chrono::milliseconds kLeadDuration{333};
 
-// Hands the compositor the layout-final hull left. The first call inserts the scalar, before the hull expressions
-// that read it start. A later target starts a final-keyframe ease, which begins at the running value, so a
-// retarget mid-ease never jumps. A repeat within 0.01 DIP is a no-op.
 void LeadHull(Root& root, double target) {
     if (std::isnan(root.lead)) {
         root.metrics.InsertScalar(L"lead", static_cast<float>(target));
@@ -13925,10 +14259,10 @@ void LeadHull(Root& root, double target) {
     }
     if (std::abs(target - root.lead) < 0.01) return;
     root.lead = target;
-    BOOL animate = FALSE; // Windows places the buttons instantly when animation effects are off; the hull must not ease behind them.
+    BOOL animate = FALSE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
     if (!animate) {
-        root.metrics.StopAnimation(L"lead"); // A running ease from before the preference changed must not keep driving the scalar.
+        root.metrics.StopAnimation(L"lead");
         root.metrics.InsertScalar(L"lead", static_cast<float>(target));
         return;
     }
@@ -13994,10 +14328,6 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
                         EligibleSlot(slot.X, slot.Width, repeater.ActualWidth());
         auto identity = CanonicalIdentity(child);
         seen.push_back(identity);
-        // Identity alone is unambiguous here: the erase_if above dropped every
-        // source whose element is gone, so a surviving entry's canonical IUnknown
-        // cannot have been recycled by a different live button. MotionEvent also
-        // compares the element because it has no such prune in front of it.
         auto source = std::find_if(root.sources.begin(), root.sources.end(),
             [&](auto const& value) { return value.identity == identity; });
         if (source == root.sources.end()) {
@@ -14012,8 +14342,6 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
         }
         ObserveButtonStates(*source,child);
         source->included = IncludeSource(eligible, source->life);
-        // A completed button remains excluded until parking or a new native
-        // start proves reuse, even while its old slot still looks visible.
         if (!eligible && source->life != Root::Source::Life::Hiding) seen.pop_back();
     }
     std::erase_if(root.sources, [&](auto& source) {
@@ -14053,7 +14381,6 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
     root.metrics.InsertScalar(
         L"vertical",
         static_cast<float>((m.insets.top - m.insets.bottom) / 2));
-    // The tray centres in Smaller tray's band; the buttons keep the dock's.
     root.metrics.InsertScalar(L"trayVertical",
                               static_cast<float>((m.trayInsets.top - m.trayInsets.bottom) / 2));
     float radius = static_cast<float>(
@@ -14064,7 +14391,6 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
     root.metrics.InsertScalar(L"bleedTop", m.atTop ? bleed : 0);
     root.dock.geometry.CornerRadius({radius, radius});
     RoundBleed(root.dock.outline, radius);
-    // Start's arranged x is what anchor.Offset.X reads once Windows' slide lands, so at rest Min() is the identity.
     double startRest = start.ActualOffset().x;
     LeadHull(root, m.dockOrigin() + m.shift + std::max(0.0, (threshold - startRest) / 2) + startRest - kDockPadding);
     FollowOutline(root.dock, root.metrics, m);
@@ -14081,7 +14407,6 @@ void UpdateFollower(Root& root, FrameworkElement const& repeater,
         expression.SetReferenceParameter(L"anchor", anchorVisual);
     }
     animation.SetReferenceParameter(L"dock", root.dock.geometry);
-    // Keep cleanup armed before starting; a failed start is restored by Refresh's caller.
     root.follower = animation;
     root.buttonsFollower = buttonsAnimation;
     root.anchor = winrt::make_weak(start);
@@ -14102,7 +14427,6 @@ void RestoreRoot(Root& root) {
     catch (...) { Wh_Log(L"[UWFONT] restoration-error"); }
     try { StopFollower(root); }
     catch (...) { Wh_Log(L"[UWFOLLOW] stop failed hr=%08X", winrt::to_hresult().value); }
-    // Attempt both even if one XAML object is already closed.
     for (auto* owned : {&root.buttonsTranslation, &root.trayTranslation}) {
         try { Restore(*owned); }
         catch (...) { Wh_Log(L"[UWPOS] restoration-error element=%p", winrt::get_abi(owned->element)); }
@@ -14134,8 +14458,6 @@ void ReapRetiredRoots() {
     std::erase_if(g_roots, [](Root const& root) { return root.retired; });
 }
 
-// An icon `inset` in from its hull edge, `top` down the background where layout put it and `height` tall, once the
-// Translation that centres `band` moves it by (top - bottom) / 2.
 IconBox PlaceIcon(Measurements const& m, DockInsets band, double inset, double top, double height) {
     double farSide = m.atTop ? m.dockHeight - m.insets.bottom : m.insets.top;
     top += (band.top - band.bottom) / 2;
@@ -14143,11 +14465,6 @@ IconBox PlaceIcon(Measurements const& m, DockInsets band, double inset, double t
     return m.atTop ? IconBox{inset, farSide - bottom, farSide - top} : IconBox{inset, top - farSide, bottom - farSide};
 }
 
-// The icons the dock's curves keep clear of: Start's and the last visible tray item's as insets from the hull edges, and
-// the last button's and the first tray item's from their bars' edges, for the facing ends and the step. Each is read in the
-// element our Translation moves, the repeater or the tray, where that Translation doesn't show: TransformToVisual
-// includes it once it is installed and ActualOffset doesn't. x is taken from the buttons' and the tray's own edges,
-// which the hull and the bars keep kDockPadding away. Returns them as the log line's text.
 std::wstring MeasureDockIcons(DockContent& content, FrameworkElement const& start, FrameworkElement const& repeater,
                               FrameworkElement const& tray, FrameworkElement const& background, Measurements const& m) {
     auto laidOut = [&](FrameworkElement const& carrier) {
@@ -14156,7 +14473,6 @@ std::wstring MeasureDockIcons(DockContent& content, FrameworkElement const& star
     };
     std::array<double, 3> buttonAt{}, trayAt{}, lastButtonAt{}, firstTrayAt{};
     try {
-        // The last button: the eligible task button furthest right, as RealizedButtons counts them, or Start alone.
         FrameworkElement lastButton = start;
         double lastSlot = -INFINITY;
         for (int i = 0, count = Media::VisualTreeHelper::GetChildrenCount(repeater); i < count; ++i) {
@@ -14186,7 +14502,6 @@ std::wstring MeasureDockIcons(DockContent& content, FrameworkElement const& star
             content.firstTrayIcon = PlaceIcon(m, m.trayInsets, kDockPadding + box->X, firstTrayAt[0], firstTrayAt[1]);
         }
     } catch (...) {
-        // A tree in flux leaves every end on its plate.
         content.buttonIcon = content.trayIcon = content.lastButtonIcon = content.firstTrayIcon = std::nullopt;
     }
     auto describe = [](std::optional<IconBox> const& box, std::array<double, 3> at) {
@@ -14201,7 +14516,6 @@ std::wstring MeasureDockIcons(DockContent& content, FrameworkElement const& star
            describe(content.firstTrayIcon, firstTrayAt);
 }
 
-// ---- The layout pass ----------------------------------------------------
 void Refresh(Root& root) {
     if (root.retired) return;
     if (g_dockingDisabled || root.blocked) {
@@ -14246,8 +14560,6 @@ void Refresh(Root& root) {
     auto overflow = Child(repeater, L"OverflowButton");
     bool overflowing = overflow &&
         Controls::Primitives::LayoutInformation::GetLayoutSlot(overflow).Width > 0;
-    // ActualOffset excludes our facade Translation, so an animated parent
-    // cannot feed back into the source geometry.
     double origin = frame.ActualOffset().x + grid.ActualOffset().x + repeater.ActualOffset().x;
     if (!root.follower && std::abs(origin - frame.ActualOffset().x -
         repeater.TransformToVisual(frame).TransformPoint({0, 0}).X) > 1)
@@ -14262,10 +14574,6 @@ void Refresh(Root& root) {
                         g_trayHighlightPadding, g_trayHighlightRadius};
     double band = background.ActualHeight() - DockInsetSum(background.ActualHeight());
     double radius = EffectiveDockRadius(host, band);
-    // The icons the dock's curves keep clear of, read before the dock is placed once the taskbar is known, as every
-    // refresh after the first: Separate's facing ones set how far the tray sits from the buttons. The first reads none,
-    // so its gap and outline agree. Only an outline that moves a wall asks for them: a leaning one, Edge arc's flares
-    // at any angle, or Unified's step.
     std::wstring icons;
     bool curved = g_dockStyle.slant > 0 || g_dockStyle.shape == DockShape::EdgeArc ||
                   (g_dockStyle.layout == DockLayout::Unified && TrayDrop(g_dockStyle, band) > 0);
@@ -14276,8 +14584,6 @@ void Refresh(Root& root) {
         icons = MeasureDockIcons(content, start, repeater, tray, background, early);
     }
     DockFit fit = band > 0 ? FitDock(host, buttons, trayWidth, g_dockStyle, radius, band, content) : DockFit{};
-    // Keep the full centered repeater budget. Account for the native strip's
-    // layout offset without reading per-button animation transforms.
     bool supported = !overflowing && background.ActualWidth() > 0 && band > 0 &&
         std::abs(frame.ActualWidth() - host) <= 1 &&
         Plan(host, buttons, trayWidth, nativeCenter, trayLeft, startTarget - expectedStart, target, fit);
@@ -14291,8 +14597,6 @@ void Refresh(Root& root) {
     }
     if (!root.follower && (!Prepare(repeater, root.buttonsTranslation) ||
                                    !Prepare(tray, root.trayTranslation))) {
-        // A non-zero Translation may be a native animation in flight, so retry
-        // rather than latch; an owner that releases the channel is picked up.
         if (!root.fallbackReported)
             Wh_Log(L"[UWPOS] translation unavailable; native layout retained");
         root.fallbackReported = true;
@@ -14301,8 +14605,6 @@ void Refresh(Root& root) {
     }
     root.fallbackReported = false;
     root.hostWidth = host;
-    // Resolve the native owner once. All later publication in this refresh
-    // reuses this association and cannot disagree with the chosen insets.
     if (!ResolveTaskbar(root, host) || !PublishTray(root, target.trayX)) {
         RestoreRoot(root);
         return;
@@ -14324,9 +14626,6 @@ void Refresh(Root& root) {
         .atTop = TaskbarAtTop(root.taskbar),
     };
     m.trayInsets = TrayInsets(m.insets, m.atTop, TrayDrop(g_dockStyle, band));
-    // One line per taskbar whenever the icons read change, each icon's inset and depths, so a live check can tell
-    // which icons it read. Widths and the frame ride along but aren't part of the change: the tray's width follows its
-    // items, and a clock that shows seconds is the first tray item on a monitor without hidden icons.
     static std::map<void*, std::wstring> logged;
     std::wstring change;
     for (auto const& box : {content.buttonIcon, content.trayIcon, content.lastButtonIcon, content.firstTrayIcon}) {
@@ -14347,16 +14646,12 @@ void Refresh(Root& root) {
         RestoreRoot(root);
         return;
     }
-    // A material/theme change may stop the old renderer and release its button
-    // glass. Prepare the new button geometry after that fallback has completed.
     PrepareGlass(root);
     UpdateFollower(root, repeater, m);
     PrepareStatePlates(root, repeater, tray, m);
     UpdateHover(root);
-    if (g_theme != DockTheme::Liquid) UpdateHoverPlate(root);  // Liquid packs its lens in PrepareLiquid below.
+    if (g_theme != DockTheme::Liquid) UpdateHoverPlate(root);
     PrepareTrayIcons(root, tray);
-    // Publication marks availability; popup hooks query current transformed
-    // tray bounds on the owner thread instead of consuming this layout estimate.
     if (!PublishTray(root, target.trayX)) {
         RestoreRoot(root);
         return;
@@ -14365,11 +14660,6 @@ void Refresh(Root& root) {
     PrepareForeground(root, repeater, tray);
 }
 
-// The Active source whose button holds `node` strictly inside it and whose state groups read an attention state.
-// Its attention animation moves layout inside the button every frame. The dock is placed from the buttons' slots and
-// the repeater's width, which still refresh; a curved outline also reads the Start and last buttons' icon boxes and
-// the hover plate its dock-space rect, so an absorbed frame can hold those at the last full refresh until the next
-// rejected notification (Windows' tray churn every ~2 s, the attention's end).
 Root::Source* AttentionOwner(Root& root, DependencyObject const& node) {
     auto ancestor=Media::VisualTreeHelper::GetParent(node);
     for (unsigned depth=0; ancestor && ancestor!=root.frame && depth<32; ++depth) {
@@ -14381,8 +14671,6 @@ Root::Source* AttentionOwner(Root& root, DependencyObject const& node) {
     return nullptr;
 }
 
-// One log line per attending button per episode: the owner's tick slides with every absorbed frame, so a continuous
-// animation logs once and a 5 s gap starts a new episode.
 void NoteAttentionAbsorbed(uintptr_t owner, RootLayoutSnapshot::Node const& node) {
     static std::map<uintptr_t,ULONGLONG> lastAt;
     auto now=GetTickCount64();
@@ -14393,9 +14681,6 @@ void NoteAttentionAbsorbed(uintptr_t owner, RootLayoutSnapshot::Node const& node
     at=now;
 }
 
-// Keep ownership and failed brush reconciliation live even when layout is
-// unchanged. These are the same channels checked by the full preparation pass.
-// Every refusal names its reason in root.layoutReject, for the storm line.
 bool RootLayoutUnchanged(Root& root) {
     auto reject=[&](std::wstring why) { root.layoutReject=std::move(why); return false; };
     auto& saved=root.layout;
@@ -14434,10 +14719,6 @@ bool RootLayoutUnchanged(Root& root) {
     auto parent=Media::VisualTreeHelper::GetParent(root.frame);
     saved.changes.clear();
     if (!saved.Visit(parent,index,false) || index!=saved.nodes.size()) return reject(L"tree changed");
-    // Native hover setters temporarily resize/re-round their background parts.
-    // Those changes belong to the existing button queue, not dock discovery.
-    // Validate the entire diff first: parent layout, topology and unowned parts
-    // still need the full refresh, even when a plate changed at the same time.
     auto describe=[](RootLayoutSnapshot::Node const& previous, RootLayoutSnapshot::Values const& values) {
         auto const& was=previous.values;
         std::wstring text=L"node=";
@@ -14461,14 +14742,10 @@ bool RootLayoutUnchanged(Root& root) {
         auto plate=std::find_if(root.statePlates.begin(),root.statePlates.end(),
             [&](auto const& state) {
                 if (state.element==previous.element) return true;
-                // Applying a new plate's height also updates its template's
-                // desired size. Its arranged bounds and the outer button can
-                // stay unchanged; finish that measurement in the button queue.
                 return onlyDesired && state.templateValues &&
                        state.templateValues->root==previous.element;
             });
         if (plate==root.statePlates.end()) {
-            // The attention animation moves layout inside its button every frame; the button's own slot is unchanged.
             if (auto* owner=AttentionOwner(root,previous.element)) { NoteAttentionAbsorbed(owner->identity,previous); continue; }
             return reject(describe(previous,values));
         }
@@ -14502,8 +14779,6 @@ void RememberRootLayout(Root& root) {
     root.layout=std::move(saved);
 }
 
-// Thirty notification-driven full refreshes within a second is a storm (Windows' tray churn gives about three). One
-// line per such second names what the layout check rejected last, so a live log can tell which node drives it.
 void NoteFullRefresh(Root& root) {
     ULONGLONG second = GetTickCount64() / 1000;
     if (root.refreshStorm.second != second) root.refreshStorm = {second, 0};
@@ -14590,8 +14865,6 @@ LRESULT QueryCurrentTray(HWND taskbar) {
             double scale = root.frame.XamlRoot().RasterizationScale();
             if (!std::isfinite(shift * scale) || std::abs(shift) > root.hostWidth ||
                 std::abs(shift * scale) > INT_MAX) return 0;
-            // TransformToVisual is an on-demand XAML observation, not a promise
-            // of exact compositor-frame readback during concurrent motion.
             return reinterpret_cast<LRESULT>(EncodeShift(static_cast<int>(std::lround(shift * scale))));
         } catch (...) { Wh_Log(L"[UWFOLLOW] popup sample failed hr=%08X", winrt::to_hresult().value); }
     }
@@ -14649,7 +14922,7 @@ HRESULT WINAPI ComputeJumpViewPosition_Hook(
 
 void DiscoverExisting(HWND taskbar);
 void ApplySavedSettings(HWND editor);
-HWND g_pendingApplyEditor{}; // Owner thread only: the editor to answer once the layout is no longer busy.
+HWND g_pendingApplyEditor{};
 
 void RefreshWatchedFrames() {
     std::vector<winrt::weak_ref<FrameworkElement>> frames;
@@ -14688,9 +14961,6 @@ void RefreshItemStates() {
             for(auto& plate:root.statePlates)
                 if(plate.trayHighlight && std::exchange(plate.stateRefreshPending,false))
                     PrepareStatePlate(root,plate,TrayPlateLook(trayInsets));
-            // Repack once for the affected root when a button's states changed or the highlight's target, state or the
-            // pointer's presence did. Tray churn alone (Windows re-measures tray items every few seconds) repacks
-            // nothing. No discovery, tray movement, foreground setup or native appearance work on unrelated buttons.
             bool hoverChanged=UpdateHover(root) || root.pointerOver!=root.pointerOverCommitted;
             if (changed || hoverChanged) {
                 if (g_theme==DockTheme::Liquid) PrepareLiquid(root,root.measurements);
@@ -14727,7 +14997,6 @@ LRESULT CALLBACK DispatchProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 (ClassIs(taskbar, L"Shell_TrayWnd") || ClassIs(taskbar, L"Shell_SecondaryTrayWnd")))
                 DiscoverExisting(taskbar);
         }
-        // The pass Save & apply asked for has run (nothing requeued): no later root fades its dock in.
         if (g_pendingDiscovery.empty()) g_fadeDockRoots = 0;
         return 0;
     }
@@ -14788,6 +15057,7 @@ LRESULT CALLBACK DispatchProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                     StopLiquid(root);
                     ScheduleLiquidRetry(dock, failure);
                 } else {
+                    if (dock.liquid->HasPresented()) dock.liquidFailures = 0;
                     dock.liquid->UpdateSources();
                 }
             } else if (dock.liquidRetryAt) {
@@ -14866,8 +15136,6 @@ void WatchFrame(FrameworkElement frame) {
     for (auto& root : g_roots)
         if (!root.retired && root.frame == frame) return;
     BusyScope busy;
-    // Retirement only marks entries while references/iterations may exist.
-    // WatchFrame is the mutation boundary and reaps before appending.
     for (auto& root : g_roots) {
         if (root.retired || !root.frame) continue;
         try {
@@ -14884,7 +15152,7 @@ void WatchFrame(FrameworkElement frame) {
     root.layoutToken =
         frame.LayoutUpdated([weak](auto&&, auto&&) { OnLayout(weak,true); });
     root.subscribed = true;
-    if (g_fadeDockRoots) { // One of the docks Save & apply tore down comes back: it fades in, once.
+    if (g_fadeDockRoots) {
         root.dock.fadeIn = true;
         --g_fadeDockRoots;
     }
@@ -14917,16 +15185,11 @@ void DiscoverExisting(HWND taskbar) {
             Wh_Log(L"[UWPOS] startup root unavailable taskbar=%p; native layout retained", taskbar);
             return;
         }
-        // The native HWND identifies replacement generations. Retire its old
-        // frame before the replacement publishes, without erasing during any
-        // active root traversal.
         for (auto& root : g_roots) {
             if (!root.retired && root.taskbar == taskbar && root.frame != frame)
                 RetireRoot(root);
         }
         WatchFrame(frame);
-        // The existing root is already arranged. Use the same guarded Refresh
-        // path as later LayoutUpdated events without invalidating its geometry.
         OnLayout(winrt::make_weak(frame));
         Wh_Log(L"[UWPOS] startup discovered taskbar=%p frame=%p published=%d", taskbar,
                winrt::get_abi(frame), GetProp(taskbar, kTrayShift) != nullptr);
@@ -14952,7 +15215,6 @@ bool RequestDiscovery(HWND taskbar) {
     if (thread == GetCurrentThreadId()) {
         return QueueTaskbarDiscovery(taskbar);
     }
-    // Same-process, one-shot UI-thread dispatch used by hide-start-button.
     HHOOK hook = SetWindowsHookEx(WH_CALLWNDPROC, DiscoverHook, nullptr, thread);
     if (!hook) return false;
     SendMessage(taskbar, g_discoverMessage, reinterpret_cast<WPARAM>(&g_discoverMessage), 0);
@@ -15071,7 +15333,6 @@ HMODULE WINAPI LoadLibraryExW_Hook(LPCWSTR path, HANDLE file, DWORD flags) {
     return module;
 }
 
-// ---- Mod lifecycle ------------------------------------------------------
 void SetModConfiguration(settingsjson::JsonObject const& local) {
     g_dockCornerRadius = LocalClamped(local, L"cornerRadius");
     g_buttonCornerRadius = LocalClamped(local, L"buttonCornerRadius");
@@ -15079,7 +15340,6 @@ void SetModConfiguration(settingsjson::JsonObject const& local) {
     g_trayHighlightPadding = LocalClamped(local, L"tray.highlightPadding");
     g_trayHighlightRadius = LocalClamped(local, L"tray.highlightRadius");
     g_dockStyle = ReadDockStyle(local);
-    // Edge sits on the screen edge: the frame drops the distance and the visible band keeps its height.
     g_dockEdgeDistance = g_dockStyle.shape != DockShape::Island ? 0 : LocalClamped(local, L"edgeDistance");
     g_buttonElevation = LocalBool(local, L"button.elevation");
     g_buttonHighlight = LocalBool(local, L"button.highlight");
@@ -15091,7 +15351,7 @@ void SetModConfiguration(settingsjson::JsonObject const& local) {
     g_theme = ParseTheme(LocalString(local, L"theme"));
     g_dockBorder = ReadBorder(local, L"dockBorder");
     g_fontColorMode = ParseFontColor(LocalString(local, L"fontColor"));
-    g_adaptiveWindowMs = LocalClamped(local, L"adaptive.windowSeconds") * 10; // Hundredths of a second to ms.
+    g_adaptiveWindowMs = LocalClamped(local, L"adaptive.windowSeconds") * 10;
     if (g_theme == DockTheme::Liquid) g_liquidSettings = ReadLiquidSettings(local);
     try {
         g_appliedSettingsDocument = SettingsDocument(local);
@@ -15140,7 +15400,6 @@ void ApplySavedSettings(HWND editor) {
             {
                 BusyScope busy;
                 ++g_configurationGeneration;
-                // A second apply before the discovery ran finds no roots; it must not zero the pending count.
                 g_fadeDockRoots = std::max(g_fadeDockRoots,
                     unsigned(std::count_if(g_roots.begin(), g_roots.end(), [](Root const& r) { return !r.retired; })));
                 for (auto& root : g_roots) {
@@ -15264,7 +15523,6 @@ void Wh_ModBeforeUninit() {
     g_dockingDisabled = true;
     g_compositorProcessCache.Stop();
     CloseSettingsEditor();
-    // Wait for mutation/discovery to finish before dispatching UI-thread cleanup.
     while (g_active) Sleep(1);
     if (HWND window = g_dispatch) SendMessage(window, kRestoreMessage, 0, 0);
     if (g_explorer) RefreshTaskbarHeight();
