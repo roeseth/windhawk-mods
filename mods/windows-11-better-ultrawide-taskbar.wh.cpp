@@ -2,7 +2,7 @@
 // @id              windows-11-better-ultrawide-taskbar
 // @name            Windows 11 Better Ultrawide Taskbar
 // @description     Centers taskbar buttons and the system tray in a rounded dock while preserving native button animations
-// @version         0.5.0
+// @version         0.5.2
 // @author          Molko
 // @github          https://github.com/roeseth
 // @include         explorer.exe
@@ -12,6 +12,7 @@
 // @compilerOptions -lole32 -loleaut32 -lruntimeobject -ldwmapi -lwindowsapp -ld3d11 -ldxgi -ld3dcompiler -lgdi32 -luser32 -lkernel32 -lshell32 -luuid -lCoreMessaging -lwindowscodecs -lshcore -ldxguid -lwinhttp -ld2d1
 // ==/WindhawkMod==
 
+// ==LiquidGlassCore:license==
 // Source code is published under The GNU General Public License v3.0.
 //
 // The liquid-glass optical model (Snell's law refraction across a bezel height
@@ -37,6 +38,7 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
+// ==/LiquidGlassCore:license==
 //
 // For bug reports and feature requests, please open an issue here:
 // https://github.com/ramensoftware/windhawk-mods/issues
@@ -59,8 +61,15 @@ Liquid glass. Liquid glass captures the desktop and up to seven app windows belo
 the taskbar and refracts them with a GPU shader. The taskbar remains visible in
 screenshots and screen sharing. All themes follow the same animated dock
 outline. Liquid keeps the native fill transparent while capture or GPU setup
-is unavailable, and transient GPU failures are retried automatically. High
+is unavailable. After a GPU failure it retries automatically after 1, 2, 4,
+8, 16 and 32 seconds. If all six attempts fail, resizing or moving the
+taskbar or re-enabling the mod starts a fresh attempt. High
 contrast retains the Windows material. **Save & apply** updates the taskbar.
+
+On first use or after a shader update, Liquid glass compiles its shaders in
+the background. A progress bar shows how many shaders have finished. You can
+keep using the taskbar. Glass appears automatically, and subsequent starts
+reuse the cached shaders.
 
 **Dock border line** draws a solid outline just inside the dock edge. Choose
 Black, Grey, White, or a custom `#RRGGBB` color. Thickness runs from 0.5 to 10
@@ -190,8 +199,8 @@ Maximized windows keep square corners.
 Settings UI glass mirrors the same optical model as Liquid glass — surface profile,
 bezel width, glass thickness, refractive index, refraction scale, chromatic aberration,
 blur, glass body vibrancy/brightness/tint, and directional specular highlight — plus
-**Panel opacity**, affecting the floating panels and glass controls independently of the
-taskbar.
+**Panel opacity**, which fades the glass on the floating panels and controls.
+Control state indicators and tracks stay visible even at zero opacity.
 This is the mod's only settings file; Windhawk has no separate customization
 values. The first click creates a missing file from built-in defaults.
 The `[settings]`, `[settings.button]`, `[settings.liquid]`, `[settings.tray]`,
@@ -325,8 +334,19 @@ setting.
 #include <winhttp.h>
 #include <tlhelp32.h>
 #include <wtsapi32.h>
+// ==LiquidGlassCore:sdk==
 #include <d3d11_3.h>
 #include <d3dcompiler.h>
+// Windhawk's MinGW import library exports these SDK functions but its header omits them.
+#ifdef __MINGW32__
+struct D3D_SHADER_DATA {
+    LPCVOID pBytecode;
+    SIZE_T BytecodeLength;
+};
+extern "C" HRESULT WINAPI D3DCompressShaders(UINT, D3D_SHADER_DATA*, UINT, ID3DBlob**);
+extern "C" HRESULT WINAPI D3DDecompressShaders(LPCVOID, SIZE_T, UINT, UINT, UINT*, UINT, ID3DBlob**, UINT*);
+#endif
+// ==/LiquidGlassCore:sdk==
 #include <dxgi1_2.h>
 #include <dxgi1_3.h>
 #include <dwmapi.h>
@@ -420,22 +440,37 @@ constexpr UINT_PTR kCatalogSearchTimerId = 56;
 constexpr UINT kEditorThemeMessage = WM_APP + 57;
 constexpr UINT kEditorBackdropSourcesMessage = WM_APP + 58;
 constexpr UINT kRefreshPlateFillsMessage = WM_APP + 60;
+constexpr UINT kShaderProgressMessage = WM_APP + 61;
 constexpr UINT_PTR kEditorBackdropTimerId = 58;
 constexpr UINT_PTR kDiscoveryTimerId = 59;
 constexpr UINT_PTR kApplySettingsTimerId = 60;
+constexpr UINT_PTR kShaderToastTimerId = 61;
+constexpr UINT_PTR kShaderToastDismissTimerId = 62;
 constexpr UINT_PTR kLiquidTimerId = 45;
 constexpr unsigned kRefreshRetryLimit = 10;
+// ==LiquidGlassCore:limits==
 #define UW_BUTTON_LENS_CAP 64
 #define UW_STRINGIZE_IMPL(value) #value
 #define UW_STRINGIZE(value) UW_STRINGIZE_IMPL(value)
 constexpr size_t kMaxButtonLenses = UW_BUTTON_LENS_CAP;
 #define UW_DOCK_CORNER_CAP 16
 constexpr size_t kMaxDockCorners = UW_DOCK_CORNER_CAP;
-#define UW_ELEVATION_LIGHT_TOP 8
-#define UW_ELEVATION_LIGHT_BOTTOM 16
-#define UW_ELEVATION_DARK_TOP 40
-#define UW_ELEVATION_DARK_BOTTOM 10
+#define UW_ELEVATION_LIGHT_TOP 56
+#define UW_ELEVATION_LIGHT_BOTTOM 96
+#define UW_ELEVATION_DARK_TOP 112
+#define UW_ELEVATION_DARK_BOTTOM 52
+// ==/LiquidGlassCore:limits==
 constexpr wchar_t kWindowClass[] = L"Windhawk.BetterUltrawideTaskbar.2";
+constexpr wchar_t kShaderToastClass[] = L"Windhawk.BetterUltrawideTaskbar.Toast.1";
+enum class ShaderCompilePhase : int { Idle, Compiling, Ready, Failed };
+struct ShaderCompileProgress {
+    ShaderCompilePhase phase{ShaderCompilePhase::Idle};
+    uint16_t completed{};
+    uint16_t total{};
+};
+// Publish one consistent snapshot to the taskbar and settings UI threads.
+std::atomic<ShaderCompileProgress> g_shaderProgress{};
+void ReportShaderCompileProgress(ShaderCompileProgress progress) noexcept;
 std::atomic<bool> g_stopping{};
 std::atomic<unsigned> g_active{};
 std::atomic<unsigned> g_retiring{};
@@ -467,6 +502,8 @@ double g_trayHighlightPadding{8},g_trayHighlightRadius{12};
 double g_dockEdgeDistance{4};
 bool g_buttonElevation{true};
 bool g_buttonHighlight{true};
+enum class ModOverrideMode { Off, Standard, Aggressive };
+ModOverrideMode g_modOverrideMode{ModOverrideMode::Standard};
 struct HighlightTuning { float stiffness{150}, damping{20}, jumpWidths{2}, blobSize{0.25f}; } g_highlightTuning;
 bool g_grayscaleTrayIcons{};
 struct TrayIconFiles {
@@ -660,6 +697,8 @@ constexpr SettingChoice kSurfaceChoices[]{
 constexpr SettingChoice kShapeChoices[]{{L"island", L"Island"}, {L"edge", L"Edge"}, {L"edgeArc", L"Edge arc"}};
 constexpr SettingChoice kAlignmentChoices[]{{L"group", L"Whole group"}, {L"buttons", L"Button area"}};
 constexpr SettingChoice kLayoutChoices[]{{L"unified", L"Unified"}, {L"separate", L"Separate"}};
+constexpr SettingChoice kModOverrideChoices[]{
+    {L"off", L"Off"}, {L"standard", L"Standard"}, {L"aggressive", L"Aggressive"}};
 struct SettingNeed { PCWSTR key = nullptr; PCWSTR values[3]{}; };
 struct SettingField {
     PCWSTR key;
@@ -728,6 +767,10 @@ constexpr SettingField kSettingFields[]{
         .Help(L"One highlight travels between the button and the tray item under the pointer. Under Liquid glass it is "
               L"a glass lens with a small blob at the pointer; under Glass and Frosted glass a plain plate. Off under the "
               L"Windows theme and in high contrast. Windows animation settings apply."),
+    SettingField{L"button.modOverride", L"Override other mods", SettingKind::Segmented, 0, 1, 0, 0, kModOverrideChoices}
+        .Needs(L"button.highlight")
+        .Help(L"Apply glass highlights to third-party taskbar mods. Off leaves them native; Standard converts known "
+              L"widgets and injected buttons; Aggressive also converts non-button cards and deeper nested controls."),
     SettingField{L"highlight.blobSize", L"Blob size (% of button height)", SettingKind::Number, 0, 25, 5, 100}
         .Opens(L"Highlight motion").Needs(L"button.highlight").Needs(L"theme", L"liquid")
         .Help(L"Diameter of the pointer blob under Liquid glass, as a share of the button’s height."),
@@ -798,7 +841,7 @@ constexpr SettingField kSettingFields[]{
         .Needs(L"ui.bodyBorder"),
     SettingField{L"ui.bodyBorderOpacity", L"Border opacity (%)", SettingKind::Number, 3, 100, 0, 100}.Needs(L"ui.bodyBorder"),
     SettingField{L"ui.panelOpacity", L"Panel opacity (%)", SettingKind::Number, 3, 100, 0, 100}
-        .Help(L"Transparency of the floating panels. The main body remains opaque."),
+        .Help(L"Opacity of the glass on panels and controls. The window body stays opaque and control states stay visible."),
     SettingField{L"ui.glassSurface", L"Surface profile", SettingKind::Choice, 3, 1, 0, 0, kSurfaceChoices}
         .Mirrors(L"liquid.surface").Opens(L"Glass surface"),
     SettingField{L"ui.glassBezelWidth", L"Bezel width (DIP)", SettingKind::Number, 3, 16, 1, 100}
@@ -1940,6 +1983,10 @@ struct SettingsEditor {
     UIElement::LostFocus_revoker focusOut;
     std::array<Controls::StackPanel, 4> pages{nullptr, nullptr, nullptr, nullptr};
     Controls::TextBlock status{nullptr};
+    Controls::Border shaderStatusBar{nullptr};
+    Controls::ProgressRing shaderProgressRing{nullptr};
+    Controls::ProgressBar shaderProgressBar{nullptr};
+    Controls::TextBlock shaderStatusText{nullptr};
     Controls::Button save{nullptr}, reload{nullptr}, openFile{nullptr};
     Controls::Grid confirmPanel{nullptr};
     UINT confirmMessage{}; WPARAM confirmParam{};
@@ -2010,6 +2057,7 @@ struct SettingsEditor {
 };
 void CreateEditorPreview(SettingsEditor& editor);
 void UpdateEditorPreview(SettingsEditor& editor) noexcept;
+void UpdateEditorShaderProgress(SettingsEditor& editor) noexcept;
 void UpdateEditorSurface(SettingsEditor& editor, bool updateCards = true) noexcept;
 void UpdateEditorPosition(SettingsEditor& editor) noexcept;
 void RefreshEditorBackdropSources(SettingsEditor& editor) noexcept;
@@ -3119,6 +3167,7 @@ void UpdateEditorTheme(SettingsEditor& editor) {
         if (changed) ReloadCatalogThumbnails(editor);
     }
     if (editor.confirmPanel) editor.confirmPanel.RequestedTheme(theme);
+    UpdateEditorShaderProgress(editor);
     LayoutEditor(editor);
     if (changed) RebuildTrayRows(editor);
 }
@@ -3614,7 +3663,7 @@ void CreateEditorContent(SettingsEditor& editor) {
   <Border x:Name="EditorInspector" Grid.Row="1" Grid.Column="2" Margin="0,8,12,12"
           CornerRadius="32" Background="{ThemeResource SystemControlBackgroundAltHighBrush}">
     <Grid>
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Border x:Name="EditorSearchHost" Margin="16,14,16,8" CornerRadius="20" MinHeight="40" Padding="14,0,6,0">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -3632,7 +3681,19 @@ void CreateEditorContent(SettingsEditor& editor) {
         </Button>
       </Grid>
     </Border>
-    <ScrollViewer x:Name="SettingsScroll" Grid.Row="1"
+    <Border x:Name="ShaderStatusBar" Grid.Row="1" Margin="16,0,16,8" Padding="12,10" CornerRadius="14"
+            BorderThickness="1" Visibility="Collapsed">
+      <StackPanel Spacing="8">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <ProgressRing x:Name="ShaderProgressRing" AutomationProperties.AccessibilityView="Raw" Width="20" Height="20" IsActive="False" Margin="0,0,10,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="ShaderStatusText" Typography.NumeralAlignment="Tabular" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"
+                     VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+        </Grid>
+        <ProgressBar x:Name="ShaderProgressBar" Height="4" AutomationProperties.Name="Liquid glass shaders compiled"/>
+      </StackPanel>
+    </Border>
+    <ScrollViewer x:Name="SettingsScroll" Grid.Row="2"
                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   HorizontalContentAlignment="Stretch" IsTabStop="False">
       <Grid>
@@ -3672,7 +3733,7 @@ void CreateEditorContent(SettingsEditor& editor) {
         </StackPanel>
       </Grid>
     </ScrollViewer>
-  <Border x:Name="EditorFooter" Grid.Row="2" Margin="16,12,16,16">
+  <Border x:Name="EditorFooter" Grid.Row="3" Margin="16,12,16,16">
     <StackPanel Spacing="12">
       <TextBlock x:Name="Status" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center"
                  AutomationProperties.LiveSetting="Polite"/>
@@ -3763,6 +3824,10 @@ void CreateEditorContent(SettingsEditor& editor) {
                     find(L"TrayPage").as<Controls::StackPanel>(),
                     find(L"UiPage").as<Controls::StackPanel>()};
     editor.status = find(L"Status").as<Controls::TextBlock>();
+    editor.shaderStatusBar = find(L"ShaderStatusBar").as<Controls::Border>();
+    editor.shaderProgressRing = find(L"ShaderProgressRing").as<Controls::ProgressRing>();
+    editor.shaderProgressBar = find(L"ShaderProgressBar").as<Controls::ProgressBar>();
+    editor.shaderStatusText = find(L"ShaderStatusText").as<Controls::TextBlock>();
     editor.save = find(L"Save").as<Controls::Button>();
     Automation::AutomationProperties::SetAcceleratorKey(editor.save, L"Ctrl+S");
     editor.reload = find(L"Reload").as<Controls::Button>();
@@ -4320,6 +4385,11 @@ LRESULT CALLBACK SettingsEditorProc(HWND window, UINT message, WPARAM wp, LPARAM
              message == kEditorThemeMessage) && editor->content && !editor->updatingSurface) {
             editor->surfaceAppearance = -1;
             UpdateEditorTheme(*editor);
+        }
+        if (message == kShaderProgressMessage && editor->content) {
+            UpdateEditorShaderProgress(*editor);
+            UpdateEditorPreview(*editor);
+            return 0;
         }
         if (message == WM_MOVING && editor->dragGrip) {
             // With a fast mouse this move loop falls behind and replays queued
@@ -4918,8 +4988,8 @@ double ButtonClipRadius(double width,double height,double radius) {
 
 std::array<winrt::Windows::UI::Color,2> ButtonRimColors(bool dark) {
     using Color=winrt::Windows::UI::Color;
-    return {dark?Color{0x1A,255,255,255}:Color{0x05,0,0,0},
-            dark?Color{0x0F,255,255,255}:Color{0x0F,0,0,0}};
+    return {dark?Color{0x58,255,255,255}:Color{0x28,0,0,0},
+            dark?Color{0x2C,255,255,255}:Color{0x48,0,0,0}};
 }
 
 double DockInsetSum(double height) {
@@ -5330,6 +5400,7 @@ bool SetOutline(DrawnOutline& drawn, Compositor const& compositor, DockOutline c
     return created;
 }
 
+// ==LiquidGlassCore:material==
 struct LiquidSettings {
     float surface{1};
     float bezelWidth{16};
@@ -5352,23 +5423,26 @@ struct LiquidSettings {
     float rimBounce{0.35f};
     float fresnel{0.25f};
     float dpiScale{1.0f};
-    float padding0{}, padding1{}, padding2{}, padding3{};
-} g_liquidSettings;
+    float padding0{}, lightDirX{}, lightDirY{}, padding3{};
+};
 static_assert(sizeof(LiquidSettings) == 25 * sizeof(float));
 
-void ScaleLiquidSettings(LiquidSettings& value, float scale) {
+inline void ScaleLiquidSettings(LiquidSettings& value, float scale) {
     value.bezelWidth *= scale;
     value.thickness *= scale;
     value.dpiScale = scale;
 }
 
-void ResolveBodyTintTheme(LiquidSettings& value, bool dark) {
+inline void ResolveBodyTintTheme(LiquidSettings& value, bool dark) {
     if (value.bodyTintMode < 0.5f) {
         value.bodyTintR = dark ? 24.0f / 255.0f : 1.0f;
         value.bodyTintG = dark ? 26.0f / 255.0f : 1.0f;
         value.bodyTintB = dark ? 32.0f / 255.0f : 1.0f;
     }
 }
+
+// ==/LiquidGlassCore:material==
+LiquidSettings g_liquidSettings;
 
 LiquidSettings ReadLiquidSettings(settingsjson::JsonObject const& settings) {
     auto percent = [&settings](PCWSTR key) { return LocalClamped(settings, key) / 100.0f; };
@@ -5454,7 +5528,8 @@ Media::AcrylicBrush GlassMaterial(bool frosted, bool dark) {
     return acrylic;
 }
 
-void FastGaussianBoxRadii(float sigma, int (&radii)[3]) {
+// ==LiquidGlassCore:gaussian==
+inline void FastGaussianBoxRadii(float sigma, int (&radii)[3]) {
     float idealWidth = std::sqrt(4 * sigma * sigma + 1);
     int lowerWidth = static_cast<int>(idealWidth);
     if (lowerWidth % 2 == 0) --lowerWidth;
@@ -5467,6 +5542,7 @@ void FastGaussianBoxRadii(float sigma, int (&radii)[3]) {
     for (int i = 0; i < 3; ++i)
         radii[i] = ((i < lowerCount ? lowerWidth : upperWidth) - 1) / 2;
 }
+// ==/LiquidGlassCore:gaussian==
 
 DockTheme ParseTheme(std::wstring_view name) {
     if (name == L"glass") return DockTheme::Glass;
@@ -6084,6 +6160,7 @@ struct RootLayoutSnapshot {
     void Clear() { ready=false; nodes.clear(); changes.clear(); }
 };
 
+struct WidgetSurfaceGuard;
 struct Root {
     struct StatePlate {
         Controls::Border element{nullptr};
@@ -6110,7 +6187,7 @@ struct Root {
         std::shared_ptr<PlateTemplateValues> templateValues{};
         bool templateChecked{};
         uintptr_t buttonOwner{};
-        bool trayHighlight{},stateRefreshPending{};
+        bool trayHighlight{},systemButton{},stateRefreshPending{};
         std::shared_ptr<ButtonStateObserver> trayStates{};
         bool blocked{};
     };
@@ -6121,7 +6198,12 @@ struct Root {
     OwnedTranslation trayTranslation;
     OwnedDock dock;
     std::unique_ptr<GlassPointerBinding> glassPointer;
-    struct Hover { Controls::Border plate{nullptr}; uintptr_t owner{}; bool tray{}, attention{}, pressed{}, live{}; } hover;
+    struct Hover {
+        Controls::Border plate{nullptr};
+        FrameworkElement widget{nullptr};
+        uintptr_t owner{};
+        bool tray{}, attention{}, active{}, pressed{}, live{};
+    } hover;
     bool pointerOver{};
     bool pointerOverCommitted{};
     std::unique_ptr<DockPointerBinding> hoverPointer;
@@ -6169,8 +6251,21 @@ struct Root {
         CompositionBrush nativeBrush{nullptr};
         std::array<std::shared_ptr<TrayImageAsset>, 2> custom;
     };
+    struct WidgetPlate {
+        enum class Kind { TrayAgenda, MediaCard, MediaButton, Generic, GenericCard };
+        uintptr_t identity{};
+        Kind kind{Kind::Generic};
+        FrameworkElement hitElement{nullptr};
+        FrameworkElement surfaceElement{nullptr};
+        FrameworkElement companionBg{nullptr};
+        bool inTray{};
+        bool stateRefreshPending{};
+        std::shared_ptr<ButtonStateObserver> states{};
+        std::shared_ptr<WidgetSurfaceGuard> guard{};
+    };
     std::vector<Source> sources;
     std::vector<StatePlate> statePlates;
+    std::vector<WidgetPlate> widgetPlates;
     std::vector<ForegroundState> foregrounds;
     ULONGLONG foregroundSampleAt{};
     bool foregroundSamplePending{};
@@ -6199,7 +6294,9 @@ void PostItemStateRefresh() {
         if (std::any_of(root.sources.begin(), root.sources.end(),
                         [](auto const& source) { return source.stateRefreshPending; }) ||
             std::any_of(root.statePlates.begin(),root.statePlates.end(),
-                        [](auto const& plate) { return plate.trayHighlight && plate.stateRefreshPending; })) {
+                        [](auto const& plate) { return (plate.trayHighlight || plate.systemButton) && plate.stateRefreshPending; }) ||
+            std::any_of(root.widgetPlates.begin(), root.widgetPlates.end(),
+                        [](auto const& widget) { return widget.stateRefreshPending; })) {
             if (PostMessageW(g_dispatch, kRefreshItemStatesMessage, 0, 0))
                 g_itemStateRefreshPending = true;
             return;
@@ -6225,9 +6322,14 @@ void RequestItemStateRefresh(uintptr_t owner) {
         }
         bool found=false;
         for(auto& plate:root.statePlates)
-            if(plate.trayHighlight && plate.buttonOwner==owner) {
+            if((plate.trayHighlight || plate.systemButton) && plate.buttonOwner==owner) {
                 plate.stateRefreshPending=true;
                 found=true;
+            }
+        for (auto& widget : root.widgetPlates)
+            if (widget.identity == owner) {
+                widget.stateRefreshPending = true;
+                found = true;
             }
         if(found) {PostItemStateRefresh();return;}
     }
@@ -6310,7 +6412,10 @@ DWORD CompositorProcessId() {
     return g_compositorProcessCache.Get();
 }
 
-struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
+// ==LiquidGlassCore:pipeline==
+// One pipeline per D3D11 device. The host supplies storage, scheduling, a
+// serialized context, backdrop views and output targets. No capture or Present.
+struct LiquidGlassCore {
     enum class BodyMode { Taskbar = 0, Composed = 3, Native = 4, Acrylic = 6 };
     struct LensConstants {
         float imageSize[2]{};
@@ -6340,11 +6445,17 @@ struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
         float dockPolygons[4]{};
         float dockCorners[kMaxDockCorners][4]{};
         float dockFillets[kMaxDockCorners][4]{};
+        struct DockMapLayout {
+            UINT leftGroups{}, rightGroups{}, column{}, repeat{};
+            UINT Width(UINT width) const {
+                return width - 4 * (leftGroups + rightGroups) - repeat;
+            }
+        } map;
     };
     static_assert(sizeof(LensConstants) % 16 == 0);
     static_assert(offsetof(LensConstants, lensRects) == 128);
     static_assert(sizeof(LensConstants) ==
-                  128 + 6 * 16 * kMaxButtonLenses + 96 + 16 + 16 + 2 * 16 * kMaxDockCorners);
+                  128 + 6 * 16 * kMaxButtonLenses + 96 + 16 + 16 + 2 * 16 * kMaxDockCorners + 16);
 
     struct CopyConstants {
         float offset[2]{};
@@ -6359,36 +6470,10 @@ struct LiquidRenderer : std::enable_shared_from_this<LiquidRenderer> {
     };
     static_assert(sizeof(BlurConstants) % 16 == 0);
 
-    struct Source {
-        HWND window{};
-        bool visualBackdrop{};
-        RECT rect{};
-        capture::GraphicsCaptureItem item{nullptr};
-        capture::Direct3D11CaptureFramePool pool{nullptr};
-        capture::GraphicsCaptureSession session{nullptr};
-        winrt::event_token frameToken{};
-        winrt::event_token closedToken{};
-        winrt::com_ptr<ID3D11Texture2D> latest;
-        winrt::com_ptr<ID3D11ShaderResourceView> latestView;
-        decltype(item.Size()) poolSize{};
-        decltype(item.Size()) contentSize{};
-        decltype(item.Size()) textureSize{};
-        RECT latestTexels{};
-        std::chrono::steady_clock::time_point lastFrame{};
-        std::atomic<bool> active{};
-        std::atomic<bool> closed{};
-        std::mutex callbackMutex;
-        std::mutex lifecycleMutex;
-        winrt::handle readbackReady;
-    };
-
-    static constexpr size_t kMaxAppSources = 7;
-    static constexpr int32_t kPoolBuffers = 2;
     static constexpr char kShader[] = R"(
 Texture2D<float4> backdrop : register(t0);
 Texture2D<float4> blurredBackdrop : register(t1);
-Texture2D<float4> dockMapA : register(t2);
-Texture2D<float4> dockMapB : register(t3);
+Texture2DArray<uint4> dockMap : register(t2);
 SamplerState linearClamp : register(s0);
 cbuffer Lens : register(b0) {
     float2 imageSize;
@@ -6417,8 +6502,8 @@ cbuffer Lens : register(b0) {
     float fresnel;
     float dpiScale;
     float opticsPadding0;
-    float opticsPadding1;
-    float opticsPadding2;
+float lightDirX;
+float lightDirY;
     float opticsPadding3;
     float4 lensRects[BUTTON_LENS_CAP];
     float4 lensTints[BUTTON_LENS_CAP];
@@ -6442,6 +6527,7 @@ cbuffer Lens : register(b0) {
     float4 dockPolygons;
     float4 dockCorners[)" UW_STRINGIZE(UW_DOCK_CORNER_CAP) R"(];
     float4 dockFillets[)" UW_STRINGIZE(UW_DOCK_CORNER_CAP) R"(];
+    uint leftGroups, rightGroups, profileColumn, profileRepeat;
 };
 cbuffer Copy : register(b1) {
     float2 copyOffset;
@@ -6853,13 +6939,16 @@ float2 glassFieldGrad(float2 p, float2 halfExtent, float4 radii, bool optical, f
         glassField(p + float2(0, step), halfExtent, radii, optical) -
         glassField(p - float2(0, step), halfExtent, radii, optical)) / (2 * step);
 }
+float bezelEdgeAt(float inside, float bezel) {
+    return smoothstep(max(bezel, 0.5), 0, max(inside, 0));
+}
 Glass glassAt(float2 p, float2 halfExtent, float4 radii, float refractionAmount, float knownDistance) {
     Glass g = (Glass)0;
     g.distance = knownDistance;
     g.inside = -g.distance;
     float bezel = min(bezelWidth, min(halfExtent.x, halfExtent.y));
     float activeBezel = max(bezel, 0.5);
-    g.bezelEdge = smoothstep(activeBezel, 0, max(g.inside, 0));
+    g.bezelEdge = bezelEdgeAt(g.inside, bezel);
     float rimSpan = 2.0 * max(dpiScale, 1.0);
     bool needRim = g.inside > 0 && g.inside < rimSpan;
     float2 exactGrad = 0;
@@ -6919,7 +7008,7 @@ Glass glassAtIntersection(float2 pixel, float4 nativeRect,
     g.inside = -g.distance;
     float bezel = min(bezelWidth, min(clipRect.z, clipRect.w) * bezelCap);
     float activeBezel = max(bezel, 0.5);
-    g.bezelEdge = smoothstep(activeBezel, 0, max(g.inside, 0));
+    g.bezelEdge = bezelEdgeAt(g.inside, bezel);
     float rimSpan = 2.0 * max(dpiScale, 1.0);
     bool needRim = g.inside > 0 && g.inside < rimSpan;
     bool needRefract = refractionAmount > 1e-4 && g.inside < activeBezel;
@@ -6963,9 +7052,18 @@ float boundaryHome(float2 original, float2 candidate) {
                   smoothstep(0, fade, outside);
     return max(axes.x, axes.y);
 }
+float2 backdropUV(float2 pixel) {
+#ifdef FRAME_SNAPSHOT
+    // A pooled frame snapshot may be larger than the live strip. Clamp
+    // bilinear taps to the last valid texel, not the allocation boundary.
+    return clamp(pixel, 0.5, imageSize - 0.5) * lensRects[3].xy;
+#else
+    return pixel / imageSize;
+#endif
+}
 float3 sampleTexture(Texture2D<float4> source, float2 original, float2 candidate) {
-    float4 value = source.SampleLevel(linearClamp, candidate / imageSize, 0);
-    return value.a < 0.1 ? source.SampleLevel(linearClamp, original / imageSize, 0).rgb : value.rgb;
+    float4 value = source.SampleLevel(linearClamp, backdropUV(candidate), 0);
+    return value.a < 0.1 ? source.SampleLevel(linearClamp, backdropUV(original), 0).rgb : value.rgb;
 }
 // Single returns avoid FXC warning X4000.
 float3 sampleBackdrop(float2 original, float2 candidate, float blurMix) {
@@ -7051,18 +7149,21 @@ float3 applyBodyGrade(float3 color, float saturation, float brightness, float ti
     }
     return color;
 }
-float3 applySpecular(float3 color, Glass g, float opacity, float saturation, float fresnelStrength) {
-    if (fresnelStrength > 0.001 && g.fresnel > 0.001)
-        color = lerp(color, 1.0, saturate(g.fresnel * fresnelStrength * 0.35));
+float rimStrength(Glass g) {
     float t = g.inside / max(dpiScale, 1.0);
     float rim = sqrt(saturate(1 - (1 - t) * (1 - t)));
-    if (rim <= 0) return color;
-    float2 lightDir = (opticsPadding1 != 0 || opticsPadding2 != 0)
-        ? float2(opticsPadding1, opticsPadding2)
+    if (rim <= 0) return 0;
+    float2 lightDir = (lightDirX != 0 || lightDirY != 0)
+        ? float2(lightDirX, lightDirY)
         : float2(cos(lightAngle), sin(lightAngle));
     float d = -dot(float2(g.outNormal.x, -g.outNormal.y), lightDir);
     float alignment = max(0, d) + max(0, -d) * rimBounce;
-    float s = alignment * rim;
+    return alignment * rim;
+}
+float3 applySpecular(float3 color, float grazing, float s, float opacity, float saturation, float fresnelStrength) {
+    if (fresnelStrength > 0.001 && grazing > 0.001)
+        color = lerp(color, 1.0, saturate(grazing * fresnelStrength * 0.35));
+    if (s <= 0) return color;
     float specAlpha = s * s;
     float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
     float3 saturated = saturate(lerp(luma, color, saturation));
@@ -7070,7 +7171,60 @@ float3 applySpecular(float3 color, Glass g, float opacity, float saturation, flo
     color = lerp(color, float3(s, s, s), saturate(specAlpha * opacity));
     return color;
 }
-float4 shadePixel(float2 pixel, float distance) {
+float buttonPairMergeK(float4 clip0, float4 native0, float4 clipJ, float op0, float opJ, float maxK) {
+    float scale = max(dpiScale, 1.0);
+    float diff = max(length(clip0.xy - clipJ.xy),
+                     max(abs(clip0.z - clipJ.z), abs(clip0.w - clipJ.w)));
+    float align = smoothstep(0.5 * scale, 10.0 * scale, diff);
+    float2 rectGapXY = abs(clip0.xy - clipJ.xy) - (clip0.zw + clipJ.zw);
+    float effGap = max(rectGapXY.x, rectGapXY.y);
+    if (native0.z > 0) {
+        float2 blobOut = max(abs(native0.xy - clipJ.xy) - clipJ.zw, 0.0);
+        effGap = min(effGap, length(blobOut) - native0.z);
+    }
+    float proximity = 1.0 - smoothstep(1.0 * scale, 3.8 * scale, effGap);
+    return min(max(clip0.w, clipJ.w) * 0.65, maxK) * min(op0, opJ) * align * proximity;
+}
+bool buttonPairNested(float4 clip0, float4 clipJ) {
+    float pad = 2.0 * max(dpiScale, 1.0);
+    return (clip0.x - clip0.z > clipJ.x - clipJ.z + pad) &&
+           (clip0.x + clip0.z < clipJ.x + clipJ.z - pad);
+}
+float buttonPairDistance(float2 pixel, float dA, float dB, float envTop, float envBot, float kJ) {
+    float dMin = min(dA, dB);
+    float result = dMin;
+    if (kJ > 0.001) {
+        float h = saturate(0.5 + 0.5 * (dB - dA) / kJ);
+        float dSmooth = lerp(dB, dA, h) - kJ * h * (1.0 - h);
+        float dVert = abs(pixel.y - 0.5 * (envTop + envBot)) - 0.5 * (envBot - envTop);
+        result = min(dMin, max(dSmooth, dVert));
+    }
+    return result;
+}
+float mergedButtonDistance(float2 pixel, uint nearMask, float op0, float maxK) {
+    float4 clip0 = lensRects[0];
+    float4 native0 = lensNativeRects[0];
+    float4 shape0 = lensShapeParams[0];
+    float dAcc = intersectedDistance(pixel, native0, lensRadii[0], shape0.x,
+                                     clip0, shape0.yz, false, 0);
+    float envTop = clip0.y - clip0.w;
+    float envBot = clip0.y + clip0.w;
+    uint count = min(lensCount, BUTTON_LENS_CAP);
+    [loop] for (uint j = 1; j < count; ++j) {
+        if ((nearMask & (1u << j)) == 0) continue;
+        float opJ = 1 - saturate(lensFades[j].x);
+        float4 clipJ = lensRects[j];
+        float4 shapeJ = lensShapeParams[j];
+        float dJ = intersectedDistance(pixel, lensNativeRects[j], lensRadii[j], shapeJ.x,
+                                       clipJ, shapeJ.yz, false, 0);
+        float kJ = buttonPairMergeK(clip0, native0, clipJ, op0, opJ, maxK);
+        envTop = min(envTop, clipJ.y - clipJ.w);
+        envBot = max(envBot, clipJ.y + clipJ.w);
+        dAcc = buttonPairDistance(pixel, dAcc, dJ, envTop, envBot, kJ);
+    }
+    return dAcc;
+}
+float4 shadePixel(float2 pixel, float distance, bool baked, uint4 opticalSample) {
     float2 p = pixel - center;
     bool lensesOnly = outputOffset.z > 0.5;
     // Runtime already has the compositor's animated rounded clip. Sampled
@@ -7078,7 +7232,7 @@ float4 shadePixel(float2 pixel, float distance) {
     // a second mask would cut away the still-visible part of the dock.
     if (!compositorClip && bodyMode == 0 && distance > 0) return 0;
     if (bodyMode == 3 && distance > 1 && !lensesOnly) return 0;
-    float4 original = backdrop.SampleLevel(linearClamp, pixel / imageSize, 0);
+    float4 original = backdrop.SampleLevel(linearClamp, backdropUV(pixel), 0);
     if (original.a <= 0.001 && !lensesOnly) return 0;
 
     float coverage = 0;
@@ -7086,7 +7240,143 @@ float4 shadePixel(float2 pixel, float distance) {
     float panelBorder = 0;
     float shadowAlpha = 0;
     bool trackHit = false;
-    [loop] for (uint i = 0; i < min(lensCount, BUTTON_LENS_CAP); ++i) {
+    bool mergedHandled = false;
+    uint count = min(lensCount, BUTTON_LENS_CAP);
+    if (bodyMode == 0 && count > 1 && lensShapeParams[0].w < 0.5 && lensShapeParams[0].x < 0) {
+        float op0 = 1 - saturate(lensFades[0].x);
+        if (op0 > 0.001) {
+            float scale = max(dpiScale, 1.0);
+            float maxK = 14.0 * scale;
+            float4 clip0 = lensRects[0];
+            float4 native0 = lensNativeRects[0];
+            float blobPad = native0.z > 0 ? 0.25 * max(native0.w, 0.5) : 0.0;
+            float mergePad = maxK + blobPad + 3.0;
+            float2 cd0 = abs(pixel - clip0.xy) - clip0.zw;
+            bool inHover = cd0.x <= mergePad && cd0.y <= mergePad;
+            if (!inHover && native0.z > 0) {
+                float2 bd0 = abs(pixel - native0.xy) - (native0.z + mergePad);
+                inHover = bd0.x <= 0 && bd0.y <= 0;
+            }
+            if (inHover) {
+                uint nearMask = 0;
+                [loop] for (uint j = 1; j < count; ++j) {
+                    if (lensShapeParams[j].w >= 0.5 || lensShapeParams[j].x < 0) continue;
+                    if (1 - saturate(lensFades[j].x) <= 0.001) continue;
+                    float4 clipJ = lensRects[j];
+                    if (buttonPairNested(clip0, clipJ)) continue;
+                    float2 cdJ = abs(pixel - clipJ.xy) - clipJ.zw;
+                    if (cdJ.x <= maxK + 3.0 && cdJ.y <= maxK + 3.0) nearMask |= (1u << j);
+                }
+                if (nearMask != 0) {
+                    float4 shape0 = lensShapeParams[0];
+                    float dAcc = intersectedDistance(pixel, native0, lensRadii[0], shape0.x,
+                                                     clip0, shape0.yz, false, 0);
+                    float4 tint0 = lensTints[0];
+                    float accOp = op0;
+                    float accAlpha = saturate(alertTintOpacity * tint0.a);
+                    float3 accTintPremul = tint0.rgb * accAlpha;
+                    float3 accTintRgb = tint0.rgb;
+                    float accHalf = min(clip0.z, clip0.w);
+                    float accRimScale = lensFades[0].w;
+                    float accDark = lensFades[0].z;
+                    float insideMax = (1.0 - smoothstep(0.5, 2.5, dAcc)) * op0;
+                    float envTop = clip0.y - clip0.w;
+                    float envBot = clip0.y + clip0.w;
+                    [loop] for (uint j = 1; j < count; ++j) {
+                        if ((nearMask & (1u << j)) == 0) continue;
+                        float opJ = 1 - saturate(lensFades[j].x);
+                        float4 clipJ = lensRects[j];
+                        float4 shapeJ = lensShapeParams[j];
+                        float dJ = intersectedDistance(pixel, lensNativeRects[j], lensRadii[j], shapeJ.x,
+                                                       clipJ, shapeJ.yz, false, 0);
+                        float kJ = buttonPairMergeK(clip0, native0, clipJ, op0, opJ, maxK);
+                        envTop = min(envTop, clipJ.y - clipJ.w);
+                        envBot = max(envBot, clipJ.y + clipJ.w);
+                        float dNext = buttonPairDistance(pixel, dAcc, dJ, envTop, envBot, kJ);
+                        float blendK = kJ > 0.001 ? kJ : 1.5 * scale;
+                        float h = saturate(0.5 + 0.5 * (dJ - dAcc) / blendK);
+                        float wA = h * accOp;
+                        float wB = (1.0 - h) * opJ;
+                        float tintBlend = wA / max(wA + wB, 1e-6);
+                        float4 tintJ = lensTints[j];
+                        float aJ = saturate(alertTintOpacity * tintJ.a);
+                        accAlpha = lerp(aJ, accAlpha, tintBlend);
+                        accTintPremul = lerp(tintJ.rgb * aJ, accTintPremul, tintBlend);
+                        accTintRgb = lerp(tintJ.rgb, accTintRgb, tintBlend);
+                        accHalf = lerp(min(clipJ.z, clipJ.w), accHalf, tintBlend);
+                        accRimScale = lerp(lensFades[j].w, accRimScale, tintBlend);
+                        accDark = lerp(lensFades[j].z, accDark, tintBlend);
+                        accOp = lerp(opJ, accOp, h);
+                        insideMax = max(insideMax, (1.0 - smoothstep(0.5, 2.5, dJ)) * opJ);
+                        dAcc = dNext;
+                    }
+                    if (dAcc <= 0.5) {
+                        Glass item = (Glass)0;
+                        item.distance = dAcc;
+                        item.inside = -dAcc;
+                        float bezel = min(bezelWidth, accHalf);
+                        float activeBezel = max(bezel, 0.5);
+                        item.bezelEdge = bezelEdgeAt(item.inside, bezel);
+                        float rimSpan = 2.0 * scale;
+                        bool needRim = item.inside > 0 && item.inside < rimSpan;
+                        bool needRefract = lensRefraction > 1e-4 && item.inside < activeBezel;
+                        if (needRim || needRefract) {
+                            float e = 0.5;
+                            float2 grad = float2(
+                                mergedButtonDistance(pixel + float2(e, 0), nearMask, op0, maxK) -
+                                mergedButtonDistance(pixel - float2(e, 0), nearMask, op0, maxK),
+                                mergedButtonDistance(pixel + float2(0, e), nearMask, op0, maxK) -
+                                mergedButtonDistance(pixel - float2(0, e), nearMask, op0, maxK)) / (2 * e);
+                            if (needRim) item.outNormal = safeNormalize(grad);
+                            if (needRefract) {
+                                float nz;
+                                item.shift = snellShift(grad, item.inside, bezel, lensRefraction, surfaceProfile, nz);
+                                item.fresnel = fresnelTerm(nz);
+                            }
+                        }
+                        if (!needRefract && fresnel > 1e-4 && item.inside > 0 && item.inside < activeBezel) {
+                            float slope = surfaceSlope(saturate(item.inside / activeBezel), surfaceProfile);
+                            item.fresnel = fresnelTerm(rsqrt(1 + slope * slope));
+                        }
+                        float itemMask = 1 - smoothstep(-1.5, 0.5, item.distance);
+                        if (itemMask > 0) {
+                            float3 itemColor = refractedBackdrop(pixel, item, 1.0, BUTTON_LENS_CAP);
+                            itemColor = applyBodyGrade(itemColor, bodySaturation, bodyBrightness,
+                                bodyTint, float3(bodyTintR, bodyTintG, bodyTintB));
+                            itemColor = applySpecular(itemColor, item.fresnel, rimStrength(item),
+                                rimOpacity, rimSaturation, fresnel);
+                            float3 mergedTintRgb = accAlpha > 1e-4 ? accTintPremul / accAlpha : accTintRgb;
+                            float itemOpacity = lensBlend;
+                            itemColor = lerp(itemColor, mergedTintRgb, accAlpha);
+                            if (accRimScale > 0.001) {
+                                float rw = max(accRimScale * 0.5, 0.75);
+                                float band = smoothstep(-rw - 0.75, -rw, item.distance);
+                                float t = saturate((pixel.y - envTop) / max(envBot - envTop, 1.0));
+                                bool dark = accDark > 0.5;
+                                float rimA = band * lerp(dark ? ELEVATION_DARK_TOP : ELEVATION_LIGHT_TOP,
+                                                         dark ? ELEVATION_DARK_BOTTOM : ELEVATION_LIGHT_BOTTOM, t) / 255.0;
+                                float tintChroma = max(mergedTintRgb.r, max(mergedTintRgb.g, mergedTintRgb.b)) -
+                                                   min(mergedTintRgb.r, min(mergedTintRgb.g, mergedTintRgb.b));
+                                float3 rimColor = lerp(dark ? 1.0 : 0.0, saturate(mergedTintRgb * 1.25),
+                                                       saturate(tintChroma * accAlpha * 2.0));
+                                float outOpacity = lerp(itemOpacity, 1.0, rimA);
+                                itemColor = (itemColor * itemOpacity * (1.0 - rimA) + rimColor * rimA) / max(outOpacity, 1e-6);
+                                itemOpacity = outOpacity;
+                            }
+                            float effectiveOp = max(accOp, insideMax);
+                            buttonColor = itemColor;
+                            coverage = itemMask * effectiveOp * itemOpacity;
+                            mergedHandled = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    float hoverW = 0;
+    float hoverOpacity = 0;
+    float3 hoverColor = 0;
+    [loop] for (uint i = 0; !mergedHandled && i < count; ++i) {
         float nativeOpacity = 1 - saturate(lensFades[i].x);
         if (nativeOpacity <= 0) continue;
         float4 clipRect = lensRects[i];
@@ -7113,6 +7403,15 @@ float4 shadePixel(float2 pixel, float distance) {
             float pad = hasFluid ? max(nativeRect.z, nativeRect.w) * 0.18 + 2.0 : 1.5;
             float2 cd = abs(pixel - clipRect.xy) - clipRect.zw;
             if (cd.x > pad || cd.y > pad) continue;
+        } else {
+            float kPad = nativeRect.z > 0 ? 0.25 * max(nativeRect.w, 0.5) + 1.5 : 1.5;
+            float2 cd = abs(pixel - clipRect.xy) - clipRect.zw;
+            if (nativeRect.z <= 0) {
+                if (cd.x > kPad || cd.y > kPad) continue;
+            } else {
+                float2 bd = abs(pixel - nativeRect.xy) - (nativeRect.z + kPad);
+                if ((cd.x > kPad || cd.y > kPad) && (bd.x > 0 || bd.y > 0)) continue;
+            }
         }
         float itemDistance = intersectedDistance(
             pixel, nativeRect, lensRadii[i], shapeParams.x,
@@ -7127,7 +7426,6 @@ float4 shadePixel(float2 pixel, float distance) {
         }
         if (itemDistance > (kind == 1 ? 1 : 0.5)) continue;
         float press = saturate(lensFades[i].y);
-        float ctrlProfile = kind == 3 ? 3 : (kind == 4 || kind == 5) ? 1 : surfaceProfile;
         float ctrlBezelCap = kind == 4 ? 0.85 : 1.0;
         float ctrlRefraction = (kind == 3 || kind == 4) ? lensRefraction * lerp(0.4, 0.9, press)
                              : kind == 5 ? lensRefraction * 0.7
@@ -7141,7 +7439,7 @@ float4 shadePixel(float2 pixel, float distance) {
                          : rimSaturation;
         Glass item = glassAtIntersection(
             pixel, nativeRect, lensRadii[i], shapeParams.x,
-            clipRect, shapeParams.yz, ctrlRefraction, kind == 1, ctrlProfile, ctrlBezelCap, itemDistance, fluidVel);
+            clipRect, shapeParams.yz, ctrlRefraction, kind == 1, surfaceProfile, ctrlBezelCap, itemDistance, fluidVel);
         float itemMask = 1 - smoothstep(-1.5, 0.5, item.distance);
         if (kind == 1) {
             float2 panelPoint = pixel - nativeRect.xy;
@@ -7154,16 +7452,16 @@ float4 shadePixel(float2 pixel, float distance) {
         }
         if (itemMask <= 0) continue;
         uint trackIndex = (kind == 3 || kind == 4) ? (i + 1) : BUTTON_LENS_CAP;
-        buttonColor = refractedBackdrop(pixel, item, ctrlBlur, trackIndex);
-        buttonColor = applyBodyGrade(buttonColor, bodySaturation, bodyBrightness,
-                                     kind < 1.5 ? bodyTint : 0.0, float3(bodyTintR, bodyTintG, bodyTintB));
+        float3 itemColor = refractedBackdrop(pixel, item, ctrlBlur, trackIndex);
+        itemColor = applyBodyGrade(itemColor, bodySaturation, bodyBrightness,
+            bodyTint, float3(bodyTintR, bodyTintG, bodyTintB));
         float ctrlFresnel = kind == 5 ? fresnel * 0.5 : fresnel;
-        buttonColor = applySpecular(buttonColor, item, ctrlRimOpacity, ctrlRimSat, ctrlFresnel);
+        itemColor = applySpecular(itemColor, item.fresnel, rimStrength(item), ctrlRimOpacity, ctrlRimSat, ctrlFresnel);
         if ((kind == 3 || kind == 4) && press > 0) {
             float rimBand = 1 - smoothstep(0, max(nativeRect.w * 0.7, 1), item.inside);
             float vy = (pixel.y - nativeRect.y) / max(nativeRect.w, 1);
-            buttonColor = lerp(buttonColor, 0, saturate(-vy) * rimBand * 0.09 * press);
-            buttonColor = lerp(buttonColor, 1, saturate(vy) * rimBand * 0.09 * press);
+            itemColor = lerp(itemColor, 0, saturate(-vy) * rimBand * 0.09 * press);
+            itemColor = lerp(itemColor, 1, saturate(vy) * rimBand * 0.09 * press);
         }
         if (pointerState.z > 0.001 && kind >= 1.5 && kind <= 5.5) {
             float2 ptrOut = max(abs(pointerState.xy - nativeRect.xy) - nativeRect.zw, 0.0);
@@ -7177,22 +7475,58 @@ float4 shadePixel(float2 pixel, float distance) {
                 float baseAmt = kind > 4.5 ? 0.09 : (kind > 2.5 ? 0.10 : 0.12);
                 float pressAmt = kind > 4.5 ? 0.15 : (kind > 2.5 ? 0.20 : 0.24);
                 float shimmer = saturate(glow * rimCatch * lerp(baseAmt, pressAmt, press) * proximity * pointerState.z);
-                buttonColor = lerp(buttonColor, 1.0, shimmer);
+                itemColor = lerp(itemColor, 1.0, shimmer);
             }
         }
-        buttonColor = lerp(buttonColor, lensTints[i].rgb,
-                           alertTintOpacity * lensTints[i].a);
-        if (kind == 1 && shadowAlpha > 0) buttonColor *= 1 - shadowAlpha;
-        if (shapeParams.x < 0) {
-            float px = max(lensFades[i].w, 1);
-            float band = smoothstep(-1.5 * px, -0.5 * px, item.distance) * (1 - smoothstep(-0.5, 0.5, item.distance));
+        float stateAlpha = saturate(alertTintOpacity * lensTints[i].a);
+        float itemOpacity = lensBlend;
+        if (kind >= 2) {
+            // Composite state over glass over track. Only the glass fades with
+            // Panel opacity. The knob, selection and focus remain legible at zero.
+            float4 track = 0;
+            if (trackIndex < BUTTON_LENS_CAP && itemOpacity < 1)
+                track = controlTrackColor(pixel, trackIndex);
+            float trackAlpha = track.a * (1 - itemOpacity);
+            float3 premul = itemColor * itemOpacity + track.rgb * trackAlpha;
+            itemOpacity = lerp(itemOpacity + trackAlpha, 1, stateAlpha);
+            itemColor = lerp(premul, lensTints[i].rgb, stateAlpha) / max(itemOpacity, 1e-6);
+        } else {
+            itemColor = lerp(itemColor, lensTints[i].rgb, stateAlpha);
+        }
+        if (kind == 1 && shadowAlpha > 0) itemColor *= 1 - shadowAlpha;
+        if (shapeParams.x < 0 || (kind < 0.5 && lensFades[i].w > 0.001)) {
+            float w = max(lensFades[i].w * 0.5, 0.75);
+            float band = smoothstep(-w - 0.75, -w, item.distance);
             float t = saturate((pixel.y - (clipRect.y - clipRect.w)) / max(2 * clipRect.w, 1));
             bool dark = lensFades[i].z > 0.5;
-            float alpha = lerp(dark ? ELEVATION_DARK_TOP : ELEVATION_LIGHT_TOP,
-                               dark ? ELEVATION_DARK_BOTTOM : ELEVATION_LIGHT_BOTTOM, t) / 255.0;
-            buttonColor = lerp(buttonColor, dark ? 1 : 0, band * alpha);
+            float rimA = band * lerp(dark ? ELEVATION_DARK_TOP : ELEVATION_LIGHT_TOP,
+                                     dark ? ELEVATION_DARK_BOTTOM : ELEVATION_LIGHT_BOTTOM, t) / 255.0;
+            float tintChroma = max(lensTints[i].r, max(lensTints[i].g, lensTints[i].b)) -
+                               min(lensTints[i].r, min(lensTints[i].g, lensTints[i].b));
+            float3 rimColor = lerp(dark ? 1.0 : 0.0, saturate(lensTints[i].rgb * 1.25),
+                                   saturate(tintChroma * stateAlpha * 2.0));
+            float outOpacity = lerp(itemOpacity, 1.0, rimA);
+            itemColor = (itemColor * itemOpacity * (1.0 - rimA) + rimColor * rimA) / max(outOpacity, 1e-6);
+            itemOpacity = outOpacity;
         }
-        coverage = itemMask * (kind >= 2 ? 1 : lensBlend) * nativeOpacity;
+        float w = itemMask * nativeOpacity;
+        if (i == 0 && kind < 0.5 && w < 0.999 && lensCount > 1) {
+            hoverW = w;
+            hoverOpacity = itemOpacity;
+            hoverColor = itemColor;
+            buttonColor = itemColor;
+            coverage = w * itemOpacity;
+            continue;
+        }
+        if (hoverW > 0) {
+            float outW = max(hoverW, w);
+            float blend = hoverW / max(outW, 1e-6);
+            buttonColor = lerp(itemColor, hoverColor, blend);
+            coverage = lerp(itemOpacity, hoverOpacity, blend) * outW;
+        } else {
+            buttonColor = itemColor;
+            coverage = w * itemOpacity;
+        }
         break;
     }
     if (lensesOnly) {
@@ -7208,13 +7542,23 @@ float4 shadePixel(float2 pixel, float distance) {
     if (coverage < 0.999) {
         float3 dockColor = original.rgb;
         if (bodyMode < 2.5) {
-            float4 dockRadii = float4(radius, radius, radius, radius);
-            float dockDist = bodyMode == 0 ? distance : glassField(p, halfSize, dockRadii, false);
-            Glass dock = glassAt(p, halfSize, dockRadii, refraction, dockDist);
+            Glass dock = (Glass)0;
+            float shine;
+            if (baked) {
+                dock.shift = asfloat(opticalSample.xy);
+                dock.bezelEdge = bezelEdgeAt(-distance, min(bezelWidth, min(halfSize.x, halfSize.y)));
+                dock.fresnel = f16tof32(opticalSample.w & 0xffff);
+                shine = f16tof32(opticalSample.w >> 16);
+            } else {
+                float4 dockRadii = float4(radius, radius, radius, radius);
+                float dockDist = bodyMode == 0 ? distance : glassField(p, halfSize, dockRadii, false);
+                dock = glassAt(p, halfSize, dockRadii, refraction, dockDist);
+                shine = rimStrength(dock);
+            }
             dockColor = refractedBackdrop(pixel, dock, 1.0, BUTTON_LENS_CAP);
             dockColor = applyBodyGrade(dockColor, bodySaturation, bodyBrightness, bodyTint,
                                        float3(bodyTintR, bodyTintG, bodyTintB));
-            dockColor = applySpecular(dockColor, dock, rimOpacity, rimSaturation, fresnel);
+            dockColor = applySpecular(dockColor, dock.fresnel, shine, rimOpacity, rimSaturation, fresnel);
         }
         color = lerp(dockColor, buttonColor, coverage);
     }
@@ -7230,7 +7574,7 @@ float4 shadePixel(float2 pixel, float distance) {
     }
     return result;
 }
-float4 shadePixel(float2 pixel) { return shadePixel(pixel, dockDistance(pixel)); }
+float4 shadePixel(float2 pixel) { return shadePixel(pixel, dockDistance(pixel), false, 0); }
 float4 dither8(float4 color, float2 pos) {
     if (color.a <= 0.0001) return color;
     float d = (frac(52.9829189 * frac(dot(floor(pos), float2(0.06711056, 0.00583715)))) - 0.5) * (0.99 / 255.0);
@@ -7240,124 +7584,369 @@ float4 dither8(float4 color, float2 pos) {
         color.rgb = clamp(color.rgb + d * color.a, 0.0, color.a);
     return color;
 }
-float4 ps(VertexOutput input) : SV_Target {
-    float2 pixel = input.position.xy + outputOffset.xy;
-    float distance = dockDistance(pixel);
-    bool filterRim = bodyMode == 0 && distance >= -8 && distance <= 1;
-    float weight = smoothstep(-8, -6, distance);
-    uint samples = filterRim ? (distance < -6 ? 5 : 4) : 1;
-    float4 color = 0;
-    [loop] for (uint i = 0; i < samples; ++i) {
-        bool middle = samples == 1 || i == 4;
-        float2 offset = middle ? 0 : float2(i & 1, i >> 1) * .5 - .25;
-        float contribution = samples == 1 ? 1 : middle ? 1 - weight : weight * .25;
-        float sampleDist = middle ? distance : dockDistance(pixel + offset);
-        color += saturate(shadePixel(pixel + offset, sampleDist)) * contribution;
-    }
-    return abs(bodyMode - 4.0) < 0.5 ? color : dither8(color, input.position.xy);
+// Cache geometry for each tap. A backdrop lookup is nonlinear, so the live
+// and cached passes must both filter colors after refraction and lighting.
+uint dockSampleCount(float distance) {
+    return bodyMode == 0 && distance >= -8 && distance <= 1 ? (distance < -6 ? 5 : 4) : 1;
+}
+float2 rimOffset(uint tap) {
+    return float2(tap & 1, tap >> 1) * .5 - .25;
 }
 struct BakeOutput {
-    float4 mapA : SV_Target0;
-    float4 mapB : SV_Target1;
+    uint4 centerSample : SV_Target0;
+    uint4 rimSamples[4] : SV_Target1;
 };
+uint4 bakeSample(float2 pixel, float distance) {
+    if (!compositorClip && distance > 0) return uint4(0, 0, asuint(distance), 0);
+    Glass g = glassAt(pixel - center, halfSize, radius.xxxx, refraction, distance);
+    // Retain full precision for sample positions and edge coverage. Only
+    // the two normalized lighting terms use half precision.
+    uint lighting = f32tof16(g.fresnel) | (f32tof16(rimStrength(g)) << 16);
+    return uint4(asuint(g.shift), asuint(distance), lighting);
+}
 BakeOutput bakeDockPs(VertexOutput input) {
-    float2 pixel = input.position.xy + outputOffset.xy;
+    // Straight runs share one vertical optical profile. Outside the outline
+    // there are no rim taps, so each array texel holds five adjacent centers.
+    uint u = uint(input.position.x);
+    uint right = uint(imageSize.x) - 5 * rightGroups;
+    uint rightStart = right - 4 * leftGroups - profileRepeat;
+    bool exterior = u < leftGroups || u >= rightStart;
+    uint x = u + 4 * leftGroups;
+    if (u < leftGroups) x = 5 * u;
+    else if (u >= rightStart) x = right + 5 * (u - rightStart);
+    else if (x > profileColumn) x += profileRepeat;
+    float2 pixel = float2(x + .5, input.position.y);
     float distance = dockDistance(pixel);
-    bool filterRim = distance >= -8 && distance <= 1;
-    float weight = smoothstep(-8, -6, distance);
-    uint samples = filterRim ? (distance < -6 ? 5 : 4) : 1;
-    float2 shiftSum = 0;
-    float bezelSum = 0, fresSum = 0, specAlphaSum = 0, specSSum = 0;
-    float maskSum = 0, bandSum = 0, activeWeight = 0;
-    float4 dockRadii = float4(radius, radius, radius, radius);
-    float2 lightDir = (opticsPadding1 != 0 || opticsPadding2 != 0)
-        ? float2(opticsPadding1, opticsPadding2)
-        : float2(cos(lightAngle), sin(lightAngle));
-    float invDpi = 1.0 / max(dpiScale, 1.0);
+    uint samples = exterior ? 5 : dockSampleCount(distance);
+    BakeOutput output = (BakeOutput)0;
+    // The center distance selects the filter even for a four-tap pixel.
+    output.centerSample.z = asuint(distance);
     [loop] for (uint i = 0; i < samples; ++i) {
-        bool middle = samples == 1 || i == 4;
-        float2 offset = middle ? 0 : float2(i & 1, i >> 1) * .5 - .25;
-        float contribution = samples == 1 ? 1 : middle ? 1 - weight : weight * .25;
-        float2 sp = pixel + offset;
-        float sd = middle ? distance : dockDistance(sp);
-        if (!compositorClip && sd > 0) continue;
-        float sampleMask = !compositorClip ? 1 - smoothstep(-1.5, 0.5, sd) : 1;
-        float sampleBand = borderWidth > 0
-            ? border.a * smoothstep(-borderWidth - 0.5, -borderWidth + 0.5, sd)
-            : 0;
-        Glass dock = glassAt(sp - center, halfSize, dockRadii, refraction, sd);
-        float t = dock.inside * invDpi;
-        float rim = sqrt(saturate(1 - (1 - t) * (1 - t)));
-        float specS = 0;
-        if (rim > 0) {
-            float d = -dot(float2(dock.outNormal.x, -dock.outNormal.y), lightDir);
-            specS = (max(0, d) + max(0, -d) * rimBounce) * rim;
-        }
-        float specA = specS * specS;
-        float specAdd = specS * saturate(specA * rimOpacity);
-        float w = contribution * max(sampleMask * (1 - sampleBand), 1e-4);
-        shiftSum += dock.shift * w;
-        bezelSum += dock.bezelEdge * w;
-        fresSum += saturate(dock.fresnel * fresnel * 0.35) * w;
-        specAlphaSum += specA * w;
-        specSSum += specAdd * w;
-        maskSum += sampleMask * contribution;
-        bandSum += sampleBand * sampleMask * contribution;
-        activeWeight += w;
-    }
-    BakeOutput output;
-    if (activeWeight > 0) {
-        float invW = 1.0 / activeWeight;
-        output.mapA = float4(shiftSum * invW, bezelSum * invW, fresSum * invW);
-        float outBand = maskSum > 1e-4 ? bandSum / maskSum : 0;
-        output.mapB = float4(specAlphaSum * invW, specSSum * invW, maskSum, outBand);
-    } else {
-        output.mapA = 0;
-        output.mapB = 0;
+        bool middle = exterior ? i == 0 : samples == 1 || i == 4;
+        float2 p = middle ? pixel : pixel + (exterior ? float2(i, 0) : rimOffset(i));
+        uint4 tap = bakeSample(p, middle ? distance : dockDistance(p));
+        uint slot = exterior ? i : i + 1;
+        // FXC requires literal indices for render target outputs.
+        if (middle) output.centerSample = tap;
+        else if (slot == 1) output.rimSamples[0] = tap;
+        else if (slot == 2) output.rimSamples[1] = tap;
+        else if (slot == 3) output.rimSamples[2] = tap;
+        else output.rimSamples[3] = tap;
     }
     return output;
 }
-float4 bakedDockPs(VertexOutput input) : SV_Target {
-    int3 coord = int3(int2(input.position.xy), 0);
-    float4 mapB = dockMapB.Load(coord);
-    float mask = mapB.z;
-    if (mask <= 0.0001) return 0;
+float4 resolveGlass(VertexOutput input, bool baked) {
     float2 pixel = input.position.xy + outputOffset.xy;
-    float4 original = backdrop.SampleLevel(linearClamp, pixel / imageSize, 0);
-    if (original.a <= 0.001) return 0;
-    float4 mapA = dockMapA.Load(coord);
-    float2 shift = mapA.xy;
-    float bezelEdge = mapA.z;
-    float fresMix = mapA.w;
-    float3 color;
-    if (dot(shift, shift) <= 1e-4 && blurAmount <= 0.001) {
-        color = original.rgb;
-    } else {
-        Glass g = (Glass)0;
-        g.shift = shift;
-        g.bezelEdge = bezelEdge;
-        color = refractedBackdrop(pixel, g, 1.0, BUTTON_LENS_CAP);
+    int2 coord = int2(input.position.xy);
+    uint4 centerSample = 0;
+    if (baked) {
+        uint x = uint(coord.x);
+        uint right = uint(imageSize.x) - 5 * rightGroups;
+        uint slice = 0;
+        if (x < 5 * leftGroups) {
+            coord.x = x / 5;
+            slice = x % 5;
+        } else if (x >= right) {
+            coord.x = right - 4 * leftGroups - profileRepeat + (x - right) / 5;
+            slice = (x - right) % 5;
+        } else {
+            coord.x = x - 4 * leftGroups - min(max(x, profileColumn) - profileColumn, profileRepeat);
+        }
+        centerSample = dockMap.Load(int4(coord, slice, 0));
     }
-    color = applyBodyGrade(color, bodySaturation, bodyBrightness, bodyTint,
-                           float3(bodyTintR, bodyTintG, bodyTintB));
-    if (fresMix > 0.001)
-        color = lerp(color, 1.0, fresMix);
-    float specAlpha = mapB.x;
-    if (specAlpha > 0.0001) {
-        float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
-        float3 saturated = saturate(lerp(luma, color, rimSaturation));
-        color = lerp(color, saturated, specAlpha);
-        color = color * (1 - saturate(specAlpha * rimOpacity)) + mapB.y;
+    float distance = baked ? asfloat(centerSample.z) : dockDistance(pixel);
+    float weight = smoothstep(-8, -6, distance);
+    uint samples = dockSampleCount(distance);
+    float4 color = 0;
+    [loop] for (uint i = 0; i < samples; ++i) {
+        bool middle = samples == 1 || i == 4;
+        float2 p = middle ? pixel : pixel + rimOffset(i);
+        float contribution = samples == 1 ? 1 : middle ? 1 - weight : weight * .25;
+        uint4 tap = centerSample;
+        float sd = distance;
+        if (!middle) {
+            if (baked) {
+                tap = dockMap.Load(int4(coord, i + 1, 0));
+                sd = asfloat(tap.z);
+            } else {
+                sd = dockDistance(p);
+            }
+        }
+        color += saturate(shadePixel(p, sd, baked, tap)) * contribution;
     }
-    float alpha = mask * original.a;
-    float4 result = float4(color * alpha, alpha);
-    float band = mapB.w;
-    if (band > 0.0001)
-        result = lerp(result, float4(border.rgb, 1) * mask, band);
-    return dither8(saturate(result), input.position.xy);
+    return abs(bodyMode - 4.0) < 0.5 ? color : dither8(color, input.position.xy);
 }
+float4 ps(VertexOutput input) : SV_Target { return resolveGlass(input, false); }
+float4 bakedDockPs(VertexOutput input) : SV_Target { return resolveGlass(input, true); }
 )";
 
+    struct ShaderBytecode {
+        winrt::com_ptr<ID3DBlob> vertex;
+        winrt::com_ptr<ID3DBlob> pixel;
+        winrt::com_ptr<ID3DBlob> copy;
+        winrt::com_ptr<ID3DBlob> blur;
+        winrt::com_ptr<ID3DBlob> bakeDock;
+        winrt::com_ptr<ID3DBlob> bakedDock;
+    };
+
+    // A checksum over the compile inputs and compressed DXBC, followed by
+    // the DXBC. A torn or stale write is a miss.
+    static constexpr size_t kShaderCacheLimit = 256 * 1024;
+    static uint64_t ShaderHash(uint64_t hash, const void* data, size_t size) {
+        for (BYTE byte : std::span(static_cast<const BYTE*>(data), size))
+            hash = (hash ^ byte) * 1099511628211ULL;
+        return hash;
+    }
+
+    static constexpr UINT kCompileFlags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    static constexpr D3D_SHADER_MACRO kMacros[]{
+        {"BUTTON_LENS_CAP", UW_STRINGIZE(UW_BUTTON_LENS_CAP)},
+        {"ELEVATION_LIGHT_TOP", UW_STRINGIZE(UW_ELEVATION_LIGHT_TOP)},
+        {"ELEVATION_LIGHT_BOTTOM", UW_STRINGIZE(UW_ELEVATION_LIGHT_BOTTOM)},
+        {"ELEVATION_DARK_TOP", UW_STRINGIZE(UW_ELEVATION_DARK_TOP)},
+        {"ELEVATION_DARK_BOTTOM", UW_STRINGIZE(UW_ELEVATION_DARK_BOTTOM)},
+        {nullptr, nullptr}};
+
+    static void CompileShader(const char* entry, const char* target, winrt::com_ptr<ID3DBlob>& blob) {
+        winrt::check_hresult(D3DCompile(
+            kShader, sizeof(kShader) - 1, "liquid-glass", kMacros, nullptr,
+            entry, target, kCompileFlags, 0, blob.put(), nullptr));
+    }
+
+    template<class Host>
+    static ShaderBytecode LoadShaders(Host& host) {
+        ShaderBytecode code;
+        struct Shader {
+            const char* entry;
+            const char* target;
+            winrt::com_ptr<ID3DBlob>& blob;
+        } shaders[]{
+            {"vs", "vs_5_0", code.vertex},
+            {"ps", "ps_5_0", code.pixel},
+            {"copyPs", "ps_5_0", code.copy},
+            {"boxBlurPs", "ps_5_0", code.blur},
+            {"bakeDockPs", "ps_5_0", code.bakeDock},
+            {"bakedDockPs", "ps_5_0", code.bakedDock},
+        };
+
+        uint64_t key = ShaderHash(14695981039346656037ULL, kShader, sizeof(kShader));
+        auto hash = [&key](const char* text) {
+            key = ShaderHash(key, text, strlen(text) + 1);
+        };
+        for (auto const& macro : kMacros) {
+            if (!macro.Name) break;
+            hash(macro.Name);
+            hash(macro.Definition);
+        }
+        for (auto const& shader : shaders) {
+            hash(shader.entry);
+            hash(shader.target);
+        }
+        key = ShaderHash(key, &kCompileFlags, sizeof(kCompileFlags));
+
+        auto storage = std::unique_ptr<BYTE[]>(new (std::nothrow) BYTE[kShaderCacheLimit]);
+        size_t size = storage ? host.Read(storage.get(), kShaderCacheLimit) : 0;
+        uint64_t checksum{};
+        if (size > sizeof(checksum) && size <= kShaderCacheLimit) {
+            memcpy(&checksum, storage.get(), sizeof(checksum));
+            auto data = storage.get() + sizeof(checksum);
+            size -= sizeof(checksum);
+            if (checksum == ShaderHash(key, data, size)) {
+                ID3DBlob* blobs[ARRAYSIZE(shaders)]{};
+                UINT count{};
+                HRESULT hr = D3DDecompressShaders(data, size, ARRAYSIZE(blobs), 0, nullptr, 0, blobs, &count);
+                bool ready = SUCCEEDED(hr) && count == ARRAYSIZE(blobs);
+                for (UINT i = 0; i < ARRAYSIZE(blobs); ++i) {
+                    shaders[i].blob.attach(blobs[i]);
+                    if (!blobs[i]) ready = false;
+                }
+                if (ready) return code;
+                code = {};
+            }
+        }
+
+        host.Progress(0, ARRAYSIZE(shaders));
+        D3D_SHADER_DATA inputs[ARRAYSIZE(shaders)]{};
+        for (UINT i = 0; i < ARRAYSIZE(shaders); ++i) {
+            if (host.Cancelled()) winrt::throw_hresult(E_ABORT);
+            auto& shader = shaders[i];
+            CompileShader(shader.entry, shader.target, shader.blob);
+            inputs[i] = {shader.blob->GetBufferPointer(), shader.blob->GetBufferSize()};
+            host.Progress(i + 1, ARRAYSIZE(shaders));
+        }
+
+        // Persistence is optional. Keep the compiled programs even on a read-only install.
+        winrt::com_ptr<ID3DBlob> packed;
+        if (storage && !host.Cancelled() &&
+            SUCCEEDED(D3DCompressShaders(ARRAYSIZE(inputs), inputs, 0, packed.put())) &&
+            packed->GetBufferSize() <= kShaderCacheLimit - sizeof(checksum)) {
+            size = packed->GetBufferSize();
+            checksum = ShaderHash(key, packed->GetBufferPointer(), size);
+            memcpy(storage.get(), &checksum, sizeof(checksum));
+            memcpy(storage.get() + sizeof(checksum), packed->GetBufferPointer(), size);
+            host.Write(storage.get(), sizeof(checksum) + size);
+        }
+        return code;
+    }
+
+    winrt::com_ptr<ID3D11VertexShader> vertexShader;
+    winrt::com_ptr<ID3D11PixelShader> pixelShader, boxBlurPixelShader, bakedDockPixelShader;
+    winrt::com_ptr<ID3D11Buffer> constants, blurConstants;
+    winrt::com_ptr<ID3D11SamplerState> sampler;
+    winrt::com_ptr<ID3D11BlendState> copyBlend;
+
+    void InitializeGlass(ID3D11Device* device, ShaderBytecode const& code) {
+        winrt::check_hresult(device->CreateVertexShader(
+            code.vertex->GetBufferPointer(), code.vertex->GetBufferSize(), nullptr, vertexShader.put()));
+        winrt::check_hresult(device->CreatePixelShader(
+            code.pixel->GetBufferPointer(), code.pixel->GetBufferSize(), nullptr, pixelShader.put()));
+        winrt::check_hresult(device->CreatePixelShader(
+            code.blur->GetBufferPointer(), code.blur->GetBufferSize(), nullptr, boxBlurPixelShader.put()));
+        D3D11_BUFFER_DESC buffer{};
+        buffer.ByteWidth = sizeof(LensConstants);
+        buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        winrt::check_hresult(device->CreateBuffer(&buffer, nullptr, constants.put()));
+        buffer.ByteWidth = sizeof(BlurConstants);
+        winrt::check_hresult(device->CreateBuffer(&buffer, nullptr, blurConstants.put()));
+        D3D11_SAMPLER_DESC desc{};
+        desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        desc.MaxLOD = D3D11_FLOAT32_MAX;
+        winrt::check_hresult(device->CreateSamplerState(&desc, sampler.put()));
+        D3D11_BLEND_DESC blendDescription{};
+        auto& blend = blendDescription.RenderTarget[0];
+        blend.BlendEnable = TRUE;
+        blend.SrcBlend = blend.SrcBlendAlpha = D3D11_BLEND_ONE;
+        blend.DestBlend = blend.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        blend.BlendOp = blend.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        blend.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        winrt::check_hresult(device->CreateBlendState(&blendDescription, copyBlend.put()));
+    }
+
+    void BeginGlass(ID3D11DeviceContext* ctx) const {
+        auto sample = sampler.get();
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(vertexShader.get(), nullptr, 0);
+        ctx->PSSetSamplers(0, 1, &sample);
+    }
+
+    void BindGlass(ID3D11DeviceContext* ctx, LensConstants& parameters,
+                   UINT width, UINT height, bool compositorClip) const {
+        parameters.imageSize[0] = float(width);
+        parameters.imageSize[1] = float(height);
+        parameters.compositorClip = compositorClip;
+        parameters.optics.lightDirX = std::cos(parameters.optics.lightAngle);
+        parameters.optics.lightDirY = std::sin(parameters.optics.lightAngle);
+        ctx->UpdateSubresource(constants.get(), 0, nullptr, &parameters, 0, 0);
+        auto buffer = constants.get();
+        ctx->PSSetConstantBuffers(0, 1, &buffer);
+    }
+
+    void DrawBoundGlass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
+                        ID3D11ShaderResourceView* sharp, ID3D11ShaderResourceView* blurred,
+                        D3D11_VIEWPORT const& viewport, ID3D11ShaderResourceView* map = nullptr) const {
+        ID3D11ShaderResourceView* inputs[]{sharp, blurred, map};
+        ctx->OMSetRenderTargets(1, &target, nullptr);
+        ctx->RSSetViewports(1, &viewport);
+        ctx->PSSetShader(map ? bakedDockPixelShader.get() : pixelShader.get(), nullptr, 0);
+        ctx->PSSetShaderResources(0, ARRAYSIZE(inputs), inputs);
+        ctx->Draw(3, 0);
+        ID3D11ShaderResourceView* empty[ARRAYSIZE(inputs)]{};
+        ctx->PSSetShaderResources(0, ARRAYSIZE(empty), empty);
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+
+    struct BlurChain {
+        UINT width{}, height{};
+        winrt::com_ptr<ID3D11RenderTargetView> targets[2];
+        winrt::com_ptr<ID3D11ShaderResourceView> views[2];
+
+        HRESULT Resize(ID3D11Device* device, UINT w, UINT h, DXGI_FORMAT format) {
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = std::max(1u, w / 2);
+            desc.Height = std::max(1u, h / 2);
+            desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+            desc.Format = format;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            BlurChain next;
+            next.width = desc.Width;
+            next.height = desc.Height;
+            for (int i = 0; i < 2; ++i) {
+                winrt::com_ptr<ID3D11Texture2D> texture;
+                HRESULT hr = device->CreateTexture2D(&desc, nullptr, texture.put());
+                if (FAILED(hr)) return hr;
+                hr = device->CreateRenderTargetView(texture.get(), nullptr, next.targets[i].put());
+                if (FAILED(hr)) return hr;
+                hr = device->CreateShaderResourceView(texture.get(), nullptr, next.views[i].put());
+                if (FAILED(hr)) return hr;
+            }
+            *this = std::move(next);
+            return S_OK;
+        }
+    };
+
+    int BlurBackdrop(ID3D11DeviceContext* ctx, BlurChain const& chain,
+                     ID3D11ShaderResourceView* input, float strength) const {
+        if (strength <= 0.001f) return -1;
+        int radii[3];
+        FastGaussianBoxRadii(strength * 12, radii);
+        if (radii[0] <= 0 && radii[1] <= 0 && radii[2] <= 0) return -1;
+        ctx->PSSetShader(boxBlurPixelShader.get(), nullptr, 0);
+        auto buffer = blurConstants.get();
+        ctx->PSSetConstantBuffers(2, 1, &buffer);
+        D3D11_VIEWPORT viewport{0, 0, float(chain.width), float(chain.height), 0, 1};
+        ctx->RSSetViewports(1, &viewport);
+        ID3D11ShaderResourceView* current = input;
+        ID3D11ShaderResourceView* empty{};
+        int resultSlot = -1;
+        int nextSlot = 0;
+        for (int pass = 0; pass < 6; ++pass) {
+            int radius = radii[pass % 3];
+            if (radius <= 0) continue;
+            auto target = chain.targets[nextSlot].get();
+            BlurConstants blur{};
+            blur.step[pass < 3 ? 0 : 1] = 1.0f / (pass < 3 ? chain.width : chain.height);
+            blur.radius = radius;
+            ctx->UpdateSubresource(blurConstants.get(), 0, nullptr, &blur, 0, 0);
+            ctx->OMSetRenderTargets(1, &target, nullptr);
+            ctx->PSSetShaderResources(0, 1, &current);
+            ctx->Draw(3, 0);
+            ctx->PSSetShaderResources(0, 1, &empty);
+            resultSlot = nextSlot;
+            current = chain.views[nextSlot].get();
+            nextSlot = 1 - nextSlot;
+        }
+        return resultSlot;
+    }
+};
+// ==/LiquidGlassCore:pipeline==
+
+struct LiquidRenderer : LiquidGlassCore, std::enable_shared_from_this<LiquidRenderer> {
+    struct Source {
+        HWND window{};
+        bool visualBackdrop{};
+        RECT rect{};
+        capture::GraphicsCaptureItem item{nullptr};
+        capture::Direct3D11CaptureFramePool pool{nullptr};
+        capture::GraphicsCaptureSession session{nullptr};
+        winrt::event_token frameToken{};
+        winrt::event_token closedToken{};
+        winrt::com_ptr<ID3D11Texture2D> latest;
+        winrt::com_ptr<ID3D11ShaderResourceView> latestView;
+        decltype(item.Size()) poolSize{};
+        decltype(item.Size()) contentSize{};
+        decltype(item.Size()) textureSize{};
+        RECT latestTexels{};
+        std::chrono::steady_clock::time_point lastFrame{};
+        std::atomic<bool> active{};
+        std::atomic<bool> closed{};
+        std::mutex callbackMutex;
+        std::mutex lifecycleMutex;
+        winrt::handle readbackReady;
+    };
+
+    static constexpr size_t kMaxAppSources = 7;
+    static constexpr int32_t kPoolBuffers = 2;
     std::timed_mutex mutex;
     std::mutex renderMutex;
     std::atomic<bool> originDeferred{};
@@ -7391,45 +7980,33 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
     float geometryScale{1};
     bool haveCompositorBounds{};
     bool running{};
-    struct ShaderBytecode {
-        winrt::com_ptr<ID3DBlob> vertex;
-        winrt::com_ptr<ID3DBlob> pixel;
-        winrt::com_ptr<ID3DBlob> copy;
-        winrt::com_ptr<ID3DBlob> blur;
-        winrt::com_ptr<ID3DBlob> bakeDock;
-        winrt::com_ptr<ID3DBlob> bakedDock;
+
+    static constexpr PCWSTR kShaderCacheName = L"liquidShaders.v1";
+    struct ShaderHost {
+        size_t Read(BYTE* data, size_t limit) const {
+            return Wh_GetBinaryValue(kShaderCacheName, data, limit);
+        }
+        void Write(const BYTE* data, size_t size) const {
+            if (!Wh_SetBinaryValue(kShaderCacheName, data, size))
+                Wh_Log(L"[UWLIQUID] shader cache write failed; using in-memory shaders");
+        }
+        void Progress(uint16_t completed, uint16_t total) const {
+            if (!completed) Wh_Log(L"[UWLIQUID] shader cache miss; compiling liquid glass");
+            ReportShaderCompileProgress({ShaderCompilePhase::Compiling, completed, total});
+        }
+        bool Cancelled() const { return g_stopping; }
     };
 
     static ShaderBytecode const& GetShaderBytecode() {
-        static std::mutex cacheMutex;
-        static ShaderBytecode cache;
-        std::lock_guard lock(cacheMutex);
-        if (cache.vertex && cache.pixel && cache.copy && cache.blur && cache.bakeDock && cache.bakedDock)
-            return cache;
-        auto compile = [](const char* entry, const char* target) {
-            winrt::com_ptr<ID3DBlob> code;
-            D3D_SHADER_MACRO macros[]{
-                {"BUTTON_LENS_CAP", UW_STRINGIZE(UW_BUTTON_LENS_CAP)},
-                {"ELEVATION_LIGHT_TOP", UW_STRINGIZE(UW_ELEVATION_LIGHT_TOP)},
-                {"ELEVATION_LIGHT_BOTTOM", UW_STRINGIZE(UW_ELEVATION_LIGHT_BOTTOM)},
-                {"ELEVATION_DARK_TOP", UW_STRINGIZE(UW_ELEVATION_DARK_TOP)},
-                {"ELEVATION_DARK_BOTTOM", UW_STRINGIZE(UW_ELEVATION_DARK_BOTTOM)},
-                {nullptr, nullptr}};
-            winrt::check_hresult(D3DCompile(
-                kShader, sizeof(kShader) - 1, "liquid-glass", macros,
-                nullptr, entry, target,
-                D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
-                code.put(), nullptr));
+        static const ShaderBytecode cache = [] {
+            ShaderHost host;
+            auto code = LoadShaders(host);
+            if (g_shaderProgress.load().phase == ShaderCompilePhase::Idle)
+                Wh_Log(L"[UWLIQUID] loaded cached shaders");
             return code;
-        };
-        ShaderBytecode compiled;
-        compiled.vertex = compile("vs", "vs_5_0");
-        compiled.pixel = compile("ps", "ps_5_0");
-        compiled.copy = compile("copyPs", "ps_5_0");
-        compiled.blur = compile("boxBlurPs", "ps_5_0");
-        compiled.bakeDock = compile("bakeDockPs", "ps_5_0");
-        compiled.bakedDock = compile("bakedDockPs", "ps_5_0");
-        cache = std::move(compiled);
+        }();
+        if (g_shaderProgress.load().phase != ShaderCompilePhase::Ready)
+            ReportShaderCompileProgress({ShaderCompilePhase::Ready});
         return cache;
     }
 
@@ -7438,8 +8015,7 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
     RECT taskbarRect{};
     UINT width{};
     UINT height{};
-    UINT blurWidth{};
-    UINT blurHeight{};
+    BlurChain blurChain;
     bool pendingPresent{};
     bool presentWorkPending{};
     LensConstants lens{};
@@ -7483,7 +8059,18 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
     float cachedCompositeBodyMode{-1.0f};
     float cachedCompositeTint[3]{};
     bool bodyDirty{true};
-    LensConstants cachedBodyLens{};
+    // The editor body samples the composite before any controls are drawn.
+    // Their positions, state colors and velocities must not invalidate its blur.
+    struct BodyKey {
+        float mode, center[2], halfSize[2], radius, border[4], borderWidth, offset[3];
+        bool operator==(BodyKey const&) const = default;
+    };
+    static BodyKey MakeBodyKey(LensConstants const& l) {
+        return {l.bodyMode, {l.center[0], l.center[1]}, {l.halfSize[0], l.halfSize[1]}, l.radius,
+                {l.border[0], l.border[1], l.border[2], l.border[3]}, l.borderWidth,
+                {l.outputOffset[0], l.outputOffset[1], l.outputOffset[2]}};
+    }
+    BodyKey cachedBodyKey{};
     bool blurDirty{true};
     float cachedBlurStrength{-1.0f};
     int blurOutputSlot{-1};
@@ -7493,9 +8080,8 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         float halfSize[2]{};
         float radius{};
         float surface{}, bezelWidth{}, thickness{}, refractiveIndex{}, refraction{};
-        float lightAngle{}, rimOpacity{}, rimBounce{}, fresnel{}, dpiScale{};
+        float lightAngle{}, rimBounce{}, fresnel{}, dpiScale{};
         uint32_t compositorClip{};
-        float borderAlpha{}, borderWidth{};
         float dockShape[4]{};
         float dockPolygons[4]{};
         float dockCorners[kMaxDockCorners][4]{};
@@ -7514,13 +8100,10 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         key.refractiveIndex = l.optics.refractiveIndex;
         key.refraction = l.optics.refraction;
         key.lightAngle = l.optics.lightAngle;
-        key.rimOpacity = l.optics.rimOpacity;
         key.rimBounce = l.optics.rimBounce;
         key.fresnel = l.optics.fresnel;
         key.dpiScale = l.optics.dpiScale;
         key.compositorClip = clip ? 1u : 0u;
-        key.borderAlpha = l.border[3];
-        key.borderWidth = l.borderWidth;
         std::copy_n(l.dockShape, 4, key.dockShape);
         std::copy_n(l.dockPolygons, 4, key.dockPolygons);
         memcpy(key.dockCorners, l.dockCorners, sizeof(key.dockCorners));
@@ -7530,14 +8113,11 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
     static bool SameDockMapKey(DockMapKey const& a, DockMapKey const& b) {
         return memcmp(&a, &b, sizeof(a)) == 0;
     }
-    static bool HasVisibleLens(LensConstants const& l) {
-        uint32_t count = std::min<uint32_t>(l.lensCount, kMaxButtonLenses);
-        for (uint32_t i = 0; i < count; ++i)
-            if (l.lensFades[i][0] < 0.9999f) return true;
-        return false;
-    }
     bool dockMapValid{};
     bool dockMapCandidateValid{};
+    UINT dockMapWidth{};
+    bool dockMapAllocationFailed{};
+    LensConstants::DockMapLayout cachedLayout{};
     DockMapKey cachedDockMapKey{};
     DockMapKey candidateDockMapKey{};
     uint64_t dockMapBakes{};
@@ -7562,23 +8142,12 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
     winrt::com_ptr<ID3D11Texture2D> renderedBody;
     winrt::com_ptr<ID3D11RenderTargetView> renderedBodyTarget;
     winrt::com_ptr<ID3D11ShaderResourceView> renderedBodyView;
-    winrt::com_ptr<ID3D11Texture2D> blurTextures[2];
-    winrt::com_ptr<ID3D11RenderTargetView> blurTargets[2];
-    winrt::com_ptr<ID3D11ShaderResourceView> blurViews[2];
-    winrt::com_ptr<ID3D11Texture2D> dockMapTextures[2];
-    winrt::com_ptr<ID3D11RenderTargetView> dockMapTargets[2];
-    winrt::com_ptr<ID3D11ShaderResourceView> dockMapViews[2];
-    winrt::com_ptr<ID3D11VertexShader> vertexShader;
-    winrt::com_ptr<ID3D11PixelShader> pixelShader;
+    static constexpr UINT kDockSamples = 5;  // Center and four rim taps, matching BakeOutput.
+    std::array<winrt::com_ptr<ID3D11RenderTargetView>, kDockSamples> dockMapTargets;
+    winrt::com_ptr<ID3D11ShaderResourceView> dockMapView;
     winrt::com_ptr<ID3D11PixelShader> copyPixelShader;
-    winrt::com_ptr<ID3D11PixelShader> boxBlurPixelShader;
     winrt::com_ptr<ID3D11PixelShader> bakeDockPixelShader;
-    winrt::com_ptr<ID3D11PixelShader> bakedDockPixelShader;
-    winrt::com_ptr<ID3D11Buffer> constants;
     winrt::com_ptr<ID3D11Buffer> copyConstants;
-    winrt::com_ptr<ID3D11Buffer> blurConstants;
-    winrt::com_ptr<ID3D11SamplerState> sampler;
-    winrt::com_ptr<ID3D11BlendState> copyBlend;
     ContainerVisual visualRoot{nullptr};
     SpriteVisual pixels{nullptr};
     winrt::com_ptr<IDXGISwapChain1> layerChain;
@@ -7651,18 +8220,10 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
             graphicsDevice = inspectable.as<direct3d11::IDirect3DDevice>();
 
             auto const& code = GetShaderBytecode();
-            winrt::check_hresult(device->CreateVertexShader(
-                code.vertex->GetBufferPointer(), code.vertex->GetBufferSize(),
-                nullptr, vertexShader.put()));
-            winrt::check_hresult(device->CreatePixelShader(
-                code.pixel->GetBufferPointer(), code.pixel->GetBufferSize(),
-                nullptr, pixelShader.put()));
+            InitializeGlass(device.get(), code);
             winrt::check_hresult(device->CreatePixelShader(
                 code.copy->GetBufferPointer(), code.copy->GetBufferSize(),
                 nullptr, copyPixelShader.put()));
-            winrt::check_hresult(device->CreatePixelShader(
-                code.blur->GetBufferPointer(), code.blur->GetBufferSize(),
-                nullptr, boxBlurPixelShader.put()));
             winrt::check_hresult(device->CreatePixelShader(
                 code.bakeDock->GetBufferPointer(), code.bakeDock->GetBufferSize(),
                 nullptr, bakeDockPixelShader.put()));
@@ -7670,34 +8231,10 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
                 code.bakedDock->GetBufferPointer(), code.bakedDock->GetBufferSize(),
                 nullptr, bakedDockPixelShader.put()));
             D3D11_BUFFER_DESC constantDescription{};
-            constantDescription.ByteWidth = sizeof(LensConstants);
-            constantDescription.Usage = D3D11_USAGE_DEFAULT;
+            constantDescription.ByteWidth = sizeof(CopyConstants);
             constantDescription.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
             winrt::check_hresult(device->CreateBuffer(
-                &constantDescription, nullptr, constants.put()));
-            constantDescription.ByteWidth = sizeof(CopyConstants);
-            winrt::check_hresult(device->CreateBuffer(
                 &constantDescription, nullptr, copyConstants.put()));
-            constantDescription.ByteWidth = sizeof(BlurConstants);
-            winrt::check_hresult(device->CreateBuffer(
-                &constantDescription, nullptr, blurConstants.put()));
-            D3D11_SAMPLER_DESC samplerDescription{};
-            samplerDescription.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-            samplerDescription.AddressU = samplerDescription.AddressV =
-                samplerDescription.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-            samplerDescription.MaxLOD = D3D11_FLOAT32_MAX;
-            winrt::check_hresult(device->CreateSamplerState(
-                &samplerDescription, sampler.put()));
-            D3D11_BLEND_DESC blendDescription{};
-            auto& blend = blendDescription.RenderTarget[0];
-            blend.BlendEnable = TRUE;
-            blend.SrcBlend = blend.SrcBlendAlpha = D3D11_BLEND_ONE;
-            blend.DestBlend = blend.DestBlendAlpha =
-                D3D11_BLEND_INV_SRC_ALPHA;
-            blend.BlendOp = blend.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-            blend.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-            winrt::check_hresult(device->CreateBlendState(
-                &blendDescription, copyBlend.put()));
 
             auto surfaceBrush = CreateChain(compositor, pixelWidth, pixelHeight,
                 DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, swapChain);
@@ -7873,6 +8410,14 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         sampledLensTags[index] = 0;
     }
 
+    void ClearLensProbe(size_t index) {
+        if (!geometryVisual || index >= kMaxButtonLenses) return;
+        std::lock_guard lock(mutex);
+        if (lensProbes[index].row) geometryVisual.Children().Remove(lensProbes[index].row);
+        lensProbes[index] = {};
+        sampledLensTags[index] = 0;
+    }
+
     void TrimLensProbes(size_t count) {
         if (!geometryVisual) return;
         std::lock_guard lock(mutex);
@@ -7927,16 +8472,11 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         renderedBodyView = nullptr;
         renderedBodyTarget = nullptr;
         renderedBody = nullptr;
-        blurWidth = 0;
-        blurHeight = 0;
-        for (int i = 0; i < 2; ++i) {
-            blurViews[i] = nullptr;
-            blurTargets[i] = nullptr;
-            blurTextures[i] = nullptr;
-            dockMapViews[i] = nullptr;
-            dockMapTargets[i] = nullptr;
-            dockMapTextures[i] = nullptr;
-        }
+        blurChain = {};
+        dockMapTargets = {};
+        dockMapView = nullptr;
+        dockMapWidth = 0;
+        dockMapAllocationFailed = false;
         dockMapValid = false;
         dockMapCandidateValid = false;
         if (width && height) {
@@ -7974,29 +8514,11 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         if (FAILED(hr)) return recordFail(hr);
         hr = device->CreateShaderResourceView(newComposite.get(), nullptr, newCompositeView.put());
         if (FAILED(hr)) return recordFail(hr);
-        description.Width = std::max(1u, pixelWidth / 2);
-        description.Height = std::max(1u, pixelHeight / 2);
-        winrt::com_ptr<ID3D11Texture2D> newBlurTextures[2];
-        winrt::com_ptr<ID3D11RenderTargetView> newBlurTargets[2];
-        winrt::com_ptr<ID3D11ShaderResourceView> newBlurViews[2];
-        for (int i = 0; i < 2; ++i) {
-            hr = device->CreateTexture2D(&description, nullptr, newBlurTextures[i].put());
-            if (FAILED(hr)) return recordFail(hr);
-            hr = device->CreateRenderTargetView(newBlurTextures[i].get(), nullptr, newBlurTargets[i].put());
-            if (FAILED(hr)) return recordFail(hr);
-            hr = device->CreateShaderResourceView(newBlurTextures[i].get(), nullptr, newBlurViews[i].put());
-            if (FAILED(hr)) return recordFail(hr);
-        }
+        hr = blurChain.Resize(device.get(), pixelWidth, pixelHeight, description.Format);
+        if (FAILED(hr)) return recordFail(hr);
         composite = std::move(newComposite);
         compositeTarget = std::move(newCompositeTarget);
         compositeView = std::move(newCompositeView);
-        for (int i = 0; i < 2; ++i) {
-            blurTextures[i] = std::move(newBlurTextures[i]);
-            blurTargets[i] = std::move(newBlurTargets[i]);
-            blurViews[i] = std::move(newBlurViews[i]);
-        }
-        blurWidth = description.Width;
-        blurHeight = description.Height;
         width = pixelWidth;
         height = pixelHeight;
         compositeDirty = true;
@@ -9207,6 +9729,82 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         }
     }
 
+    static LensConstants::DockMapLayout MapLayout(DockMapKey const& l) {
+        float left = l.center[0] - l.halfSize[0], right = l.center[0] + l.halfSize[0];
+        float start = left, end = right;
+        // Keep both ends, including the optical soft minimum, gradient stencil
+        // and subpixel taps. In between, distance and normals depend only on y.
+        float guard = l.halfSize[1] + std::max(2.f, l.halfSize[1] * .25f) + 2;
+        if (l.dockShape[0] != 0) {
+            // MakeOutline joins opposite hull edges with horizontal runs.
+            // Every other wall, ramp and fillet stays on its own hull edge.
+            // Bound each arc by the triangle of its vertex and tangent points.
+            // Leave room for the full band, bleed and softened wall distances.
+            guard = 2.f * l.height + 4;
+            UINT count = 0;
+            for (float n : l.dockPolygons) count += UINT(n);
+            for (UINT i = 0; i < count && i < kMaxDockCorners; ++i) {
+                auto& v = l.dockCorners[i];
+                auto& f = l.dockFillets[i];
+                float x = l.center[0] + (v[2] ? l.halfSize[0] : -l.halfSize[0]) + v[0];
+                float lo = x + std::min({0.f, f[0], f[2]});
+                float hi = x + std::max({0.f, f[0], f[2]});
+                left = std::min(left, lo);
+                right = std::max(right, hi);
+                if (v[2]) end = std::min(end, lo);
+                else start = std::max(start, hi);
+            }
+        }
+        auto columns = [&l](float n) { return UINT(std::clamp(n, 0.f, float(l.width))); };
+        LensConstants::DockMapLayout layout{};
+        // dockSampleCount uses a single center beyond one pixel outside.
+        layout.leftGroups = columns(left - 2) / 5;
+        layout.rightGroups = columns(l.width - right - 2) / 5;
+        // Polygon projection can round to either side of zero at a rim tap.
+        // Preserve per-column coverage when the shader itself clips the edge.
+        if (l.dockShape[0] != 0 && !l.compositorClip) return layout;
+        layout.column = columns(std::ceil(start + guard));
+        UINT limit = columns(end - guard);
+        if (limit > layout.column) layout.repeat = limit - layout.column - 1;
+        return layout;
+    }
+
+    bool EnsureDockMap(UINT pixelWidth, UINT pixelHeight) {
+        if (dockMapView && dockMapWidth == pixelWidth) return true;
+        // The map is optional. If it doesn't fit, draw live until the next
+        // resize or device recreation instead of allocating on every frame.
+        if (dockMapAllocationFailed) return false;
+        dockMapTargets = {};
+        dockMapView = nullptr;
+        dockMapAllocationFailed = true;
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = pixelWidth;
+        desc.Height = pixelHeight;
+        desc.MipLevels = 1;
+        desc.ArraySize = kDockSamples;
+        desc.Format = DXGI_FORMAT_R32G32B32A32_UINT;
+        desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        winrt::com_ptr<ID3D11Texture2D> texture;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, texture.put()))) return false;
+
+        // Publish the views together. On allocation failure the live shader
+        // still has everything it needs to draw the same frame.
+        decltype(dockMapTargets) targets;
+        for (UINT i = 0; i < kDockSamples; ++i) {
+            D3D11_RENDER_TARGET_VIEW_DESC view{};
+            view.Format = desc.Format;
+            view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+            view.Texture2DArray = {0, i, 1};
+            if (FAILED(device->CreateRenderTargetView(texture.get(), &view, targets[i].put()))) return false;
+        }
+        if (FAILED(device->CreateShaderResourceView(texture.get(), nullptr, dockMapView.put()))) return false;
+        dockMapTargets = std::move(targets);
+        dockMapWidth = pixelWidth;
+        dockMapAllocationFailed = false;
+        return true;
+    }
+
     void RenderLocked() { RenderCore(nullptr); }
 
     void RenderCore(std::unique_lock<std::timed_mutex>* stateLock) {
@@ -9222,7 +9820,6 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         if (taskbarWidth <= 0 || taskbarHeight <= 0) return;
 
         UINT snapWidth = width, snapHeight = height;
-        UINT snapBlurWidth = blurWidth, snapBlurHeight = blurHeight;
         LensConstants snapLens = lens;
         bool needComposite = compositeDirty ||
                              !EqualRect(&cachedCompositeRect, &snapRect) ||
@@ -9305,12 +9902,9 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         if (stateLock) stateLock->unlock();
 
         float clear[]{0, 0, 0, 0};
-        auto sample = sampler.get();
         ID3D11ShaderResourceView* noSource{};
         float blendFactor[4]{};
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context->VSSetShader(vertexShader.get(), nullptr, 0);
-        context->PSSetSamplers(0, 1, &sample);
+        BeginGlass(context.get());
 
         if (needComposite) {
             float native[]{snapLens.bodyMaterialTint[0], snapLens.bodyMaterialTint[1], snapLens.bodyMaterialTint[2], 1};
@@ -9367,67 +9961,11 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         }
 
         D3D11_VIEWPORT full{0, 0, float(snapWidth), float(snapHeight), 0, 1};
-        auto drawGlass = [&](ID3D11RenderTargetView* target, LensConstants& parameters,
-                             ID3D11ShaderResourceView* sharp,
-                             ID3D11ShaderResourceView* blurred, D3D11_VIEWPORT const& viewport) {
-            parameters.imageSize[0] = float(snapWidth);
-            parameters.imageSize[1] = float(snapHeight);
-            parameters.compositorClip = taskbar != nullptr;
-            parameters.optics.padding1 = std::cos(parameters.optics.lightAngle);
-            parameters.optics.padding2 = std::sin(parameters.optics.lightAngle);
-            context->UpdateSubresource(constants.get(), 0, nullptr, &parameters, 0, 0);
-            auto buffer = constants.get();
-            ID3D11ShaderResourceView* inputs[]{sharp, blurred};
-            context->OMSetRenderTargets(1, &target, nullptr);
-            context->RSSetViewports(1, &viewport);
-            context->PSSetShader(pixelShader.get(), nullptr, 0);
-            context->PSSetShaderResources(0, 2, inputs);
-            context->PSSetConstantBuffers(0, 1, &buffer);
-            context->Draw(3, 0);
-            ID3D11ShaderResourceView* empty[2]{};
-            context->PSSetShaderResources(0, 2, empty);
-            context->OMSetRenderTargets(0, nullptr, nullptr);
-        };
-        auto blurBackdrop = [&](ID3D11ShaderResourceView* input, float strength) -> int {
-            if (strength <= 0.001f) return -1;
-            int radii[3];
-            FastGaussianBoxRadii(strength * 12, radii);
-            if (radii[0] <= 0 && radii[1] <= 0 && radii[2] <= 0) return -1;
-            context->PSSetShader(boxBlurPixelShader.get(), nullptr, 0);
-            auto blurConstantBuffer = blurConstants.get();
-            context->PSSetConstantBuffers(2, 1, &blurConstantBuffer);
-            D3D11_VIEWPORT blurViewport{
-                0, 0, static_cast<float>(snapBlurWidth),
-                static_cast<float>(snapBlurHeight), 0, 1};
-            context->RSSetViewports(1, &blurViewport);
-            ID3D11ShaderResourceView* current = input;
-            int resultSlot = -1;
-            int nextSlot = 0;
-            for (int pass = 0; pass < 6; ++pass) {
-                int radius = radii[pass % 3];
-                if (radius <= 0) continue;
-                auto target = blurTargets[nextSlot].get();
-                BlurConstants blur{};
-                blur.step[pass < 3 ? 0 : 1] =
-                    1.0f / (pass < 3 ? snapBlurWidth : snapBlurHeight);
-                blur.radius = radius;
-                context->UpdateSubresource(blurConstants.get(), 0, nullptr, &blur, 0, 0);
-                context->OMSetRenderTargets(1, &target, nullptr);
-                context->PSSetShaderResources(0, 1, &current);
-                context->Draw(3, 0);
-                context->PSSetShaderResources(0, 1, &noSource);
-                resultSlot = nextSlot;
-                current = blurViews[nextSlot].get();
-                nextSlot = 1 - nextSlot;
-            }
-            return resultSlot;
-        };
 
         ID3D11ShaderResourceView* panelInput = compositeView.get();
         if (snapLens.bodyMode != float(BodyMode::Taskbar)) {
-            auto bodyLens = snapLens;
-            bodyLens.lensCount = 0;
-            bool needBody = bodyDirty || !renderedBodyView || !SameLensInput(cachedBodyLens, bodyLens);
+            auto bodyKey = MakeBodyKey(snapLens);
+            bool needBody = bodyDirty || !renderedBodyView || bodyKey != cachedBodyKey;
             if (needBody) {
                 if (!renderedBody || !renderedBodyTarget || !renderedBodyView) {
                     D3D11_TEXTURE2D_DESC bodyDescription{};
@@ -9443,20 +9981,22 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
                         return;
                     }
                 }
-                LensConstants bodyDraw = bodyLens;
-                drawGlass(renderedBodyTarget.get(), bodyDraw, compositeView.get(), compositeView.get(), full);
-                cachedBodyLens = bodyLens;
+                LensConstants bodyDraw = snapLens;
+                bodyDraw.lensCount = 0;
+                BindGlass(context.get(), bodyDraw, snapWidth, snapHeight, taskbar != nullptr);
+                DrawBoundGlass(context.get(), renderedBodyTarget.get(), compositeView.get(), compositeView.get(), full);
+                cachedBodyKey = bodyKey;
                 bodyDirty = false;
                 blurDirty = true;
             }
             panelInput = renderedBodyView.get();
         }
         if (blurDirty || std::abs(cachedBlurStrength - snapLens.optics.blur) > 1e-5f) {
-            blurOutputSlot = blurBackdrop(panelInput, snapLens.optics.blur);
+            blurOutputSlot = BlurBackdrop(context.get(), blurChain, panelInput, snapLens.optics.blur);
             cachedBlurStrength = snapLens.optics.blur;
             blurDirty = false;
         }
-        ID3D11ShaderResourceView* blurredView = blurOutputSlot < 0 ? panelInput : blurViews[blurOutputSlot].get();
+        ID3D11ShaderResourceView* blurredView = blurOutputSlot < 0 ? panelInput : blurChain.views[blurOutputSlot].get();
 
         HRESULT hr = S_OK;
         if (!backBuffer || !backTarget) {
@@ -9474,95 +10014,48 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
         }
         bool canBakeDock = presentLens.bodyMode == float(BodyMode::Taskbar) &&
                            !snapMotionActive && !snapEffectsAnimating &&
-                           !HasVisibleLens(presentLens) &&
                            presentLens.outputOffset[0] == 0 && presentLens.outputOffset[1] == 0 &&
                            presentLens.outputOffset[2] == 0;
-        bool drewBaked = false;
-        if (canBakeDock && bakeDockPixelShader && bakedDockPixelShader) {
+        bool bake = false;
+        ID3D11ShaderResourceView* map = nullptr;
+        if (canBakeDock && !dockMapAllocationFailed) {
             auto key = MakeDockMapKey(presentLens, snapWidth, snapHeight, taskbar != nullptr);
-            bool ready = dockMapValid && dockMapViews[0] && dockMapViews[1] && SameDockMapKey(cachedDockMapKey, key);
-            if (!ready && dockMapCandidateValid && SameDockMapKey(candidateDockMapKey, key)) {
-                bool allocated = dockMapViews[0] && dockMapViews[1] && dockMapTargets[0] && dockMapTargets[1];
-                if (!allocated) {
-                    D3D11_TEXTURE2D_DESC mapDesc{};
-                    mapDesc.Width = snapWidth;
-                    mapDesc.Height = snapHeight;
-                    mapDesc.MipLevels = 1;
-                    mapDesc.ArraySize = 1;
-                    mapDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-                    mapDesc.SampleDesc.Count = 1;
-                    mapDesc.Usage = D3D11_USAGE_DEFAULT;
-                    mapDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-                    allocated = true;
-                    for (int i = 0; i < 2 && allocated; ++i) {
-                        HRESULT mapHr = device->CreateTexture2D(&mapDesc, nullptr, dockMapTextures[i].put());
-                        if (SUCCEEDED(mapHr))
-                            mapHr = device->CreateRenderTargetView(dockMapTextures[i].get(), nullptr, dockMapTargets[i].put());
-                        if (SUCCEEDED(mapHr))
-                            mapHr = device->CreateShaderResourceView(dockMapTextures[i].get(), nullptr, dockMapViews[i].put());
-                        if (FAILED(mapHr)) allocated = false;
+            if (!dockMapValid || !SameDockMapKey(cachedDockMapKey, key)) {
+                dockMapValid = false;
+                if (dockMapCandidateValid && SameDockMapKey(candidateDockMapKey, key)) {
+                    cachedLayout = MapLayout(key);
+                    if (EnsureDockMap(cachedLayout.Width(snapWidth), snapHeight)) {
+                        cachedDockMapKey = key;
+                        dockMapValid = true;
+                        bake = true;
                     }
-                    if (!allocated) {
-                        for (int i = 0; i < 2; ++i) {
-                            dockMapViews[i] = nullptr;
-                            dockMapTargets[i] = nullptr;
-                            dockMapTextures[i] = nullptr;
-                        }
-                    }
-                }
-                if (allocated) {
-                    presentLens.imageSize[0] = float(snapWidth);
-                    presentLens.imageSize[1] = float(snapHeight);
-                    presentLens.compositorClip = taskbar != nullptr;
-                    presentLens.optics.padding1 = std::cos(presentLens.optics.lightAngle);
-                    presentLens.optics.padding2 = std::sin(presentLens.optics.lightAngle);
-                    context->UpdateSubresource(constants.get(), 0, nullptr, &presentLens, 0, 0);
-                    auto buffer = constants.get();
-                    ID3D11RenderTargetView* mapRtvs[2]{dockMapTargets[0].get(), dockMapTargets[1].get()};
-                    context->OMSetBlendState(nullptr, blendFactor, UINT_MAX);
-                    context->OMSetRenderTargets(2, mapRtvs, nullptr);
-                    context->RSSetViewports(1, &full);
-                    context->PSSetShader(bakeDockPixelShader.get(), nullptr, 0);
-                    context->PSSetConstantBuffers(0, 1, &buffer);
-                    context->Draw(3, 0);
-                    ID3D11RenderTargetView* noRtvs[2]{};
-                    context->OMSetRenderTargets(2, noRtvs, nullptr);
-                    cachedDockMapKey = key;
-                    dockMapValid = true;
-                    ++dockMapBakes;
-                    ready = true;
+                } else {
+                    candidateDockMapKey = key;
+                    dockMapCandidateValid = true;
                 }
             }
-            if (ready) {
-                presentLens.imageSize[0] = float(snapWidth);
-                presentLens.imageSize[1] = float(snapHeight);
-                presentLens.compositorClip = taskbar != nullptr;
-                presentLens.optics.padding1 = std::cos(presentLens.optics.lightAngle);
-                presentLens.optics.padding2 = std::sin(presentLens.optics.lightAngle);
-                context->UpdateSubresource(constants.get(), 0, nullptr, &presentLens, 0, 0);
-                auto buffer = constants.get();
-                ID3D11ShaderResourceView* inputs[4]{
-                    panelInput, blurredView, dockMapViews[0].get(), dockMapViews[1].get()};
-                auto target = backTarget.get();
-                context->OMSetRenderTargets(1, &target, nullptr);
-                context->RSSetViewports(1, &full);
-                context->PSSetShader(bakedDockPixelShader.get(), nullptr, 0);
-                context->PSSetShaderResources(0, 4, inputs);
-                context->PSSetConstantBuffers(0, 1, &buffer);
-                context->Draw(3, 0);
-                ID3D11ShaderResourceView* empty[4]{};
-                context->PSSetShaderResources(0, 4, empty);
-                context->OMSetRenderTargets(0, nullptr, nullptr);
+            if (dockMapValid) {
+                presentLens.map = cachedLayout;
+                map = dockMapView.get();
                 ++dockMapHits;
-                drewBaked = true;
-            } else {
-                candidateDockMapKey = key;
-                dockMapCandidateValid = true;
-                dockMapValid = false;
             }
         }
-        if (!drewBaked)
-            drawGlass(backTarget.get(), presentLens, panelInput, blurredView, full);
+        // A bake and its resolve use the very same lens constants.
+        BindGlass(context.get(), presentLens, snapWidth, snapHeight, taskbar != nullptr);
+        if (bake) {
+            ID3D11RenderTargetView* targets[kDockSamples];
+            for (UINT i = 0; i < kDockSamples; ++i) targets[i] = dockMapTargets[i].get();
+            auto viewport = full;
+            viewport.Width = float(dockMapWidth);
+            context->OMSetBlendState(nullptr, blendFactor, UINT_MAX);
+            context->OMSetRenderTargets(kDockSamples, targets, nullptr);
+            context->RSSetViewports(1, &viewport);
+            context->PSSetShader(bakeDockPixelShader.get(), nullptr, 0);
+            context->Draw(3, 0);
+            context->OMSetRenderTargets(0, nullptr, nullptr);
+            ++dockMapBakes;
+        }
+        DrawBoundGlass(context.get(), backTarget.get(), panelInput, blurredView, full, map);
         hr = swapChain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
         bool stillDrawing = hr == DXGI_ERROR_WAS_STILL_DRAWING;
         HRESULT failedHr = (!stillDrawing && FAILED(hr)) ? hr : S_OK;
@@ -9579,9 +10072,11 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
                 context->ClearRenderTargetView(layerTarget.get(), clear);
                 float top = std::clamp(snapLayerRows[0], 0.0f, float(snapLayerHeight));
                 float bottom = std::clamp(snapLayerRows[1], top, float(snapLayerHeight));
-                if (bottom > top && layer.lensCount > 0)
-                    drawGlass(layerTarget.get(), layer, panelInput, blurredView,
-                              {0, top, float(snapLayerWidth), bottom - top, 0, 1});
+                if (bottom > top && layer.lensCount > 0) {
+                    BindGlass(context.get(), layer, snapWidth, snapHeight, taskbar != nullptr);
+                    DrawBoundGlass(context.get(), layerTarget.get(), panelInput, blurredView,
+                                   {0, top, float(snapLayerWidth), bottom - top, 0, 1});
+                }
                 hr = layerChain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
                 if (hr == DXGI_ERROR_WAS_STILL_DRAWING) stillDrawing = true;
                 else if (FAILED(hr)) failedHr = hr;
@@ -9717,6 +10212,64 @@ float4 bakedDockPs(VertexOutput input) : SV_Target {
     }
 };
 
+void ReportShaderCompileProgress(ShaderCompileProgress progress) noexcept {
+    auto previous = g_shaderProgress.exchange(progress);
+    if (g_stopping || (progress.phase == ShaderCompilePhase::Ready &&
+                       previous.phase == ShaderCompilePhase::Idle)) return;
+    if (HWND window = g_dispatch) PostMessageW(window, kShaderProgressMessage, 0, 0);
+    if (HWND editor = g_editorWindow) PostMessageW(editor, kShaderProgressMessage, 0, 0);
+}
+
+// Neither UI thread may enter the blocking initializer before the worker publishes it.
+struct LiquidShaderPreparation {
+    std::mutex mutex;
+    PTP_WORK work{};
+
+    bool Ready() {
+        auto phase = g_shaderProgress.load().phase;
+        if (phase != ShaderCompilePhase::Idle) return phase == ShaderCompilePhase::Ready;
+        std::lock_guard lock(mutex);
+        if (g_stopping) return false;
+        if (!work) {
+            work = CreateThreadpoolWork([](PTP_CALLBACK_INSTANCE instance, void*, PTP_WORK) {
+                if (g_stopping) return;
+                CallbackMayRunLong(instance);
+                try {
+                    LiquidRenderer::GetShaderBytecode();
+                } catch (...) {
+                    if (!g_stopping) {
+                        Wh_Log(L"[UWLIQUID] shader preparation failed hr=%08X", winrt::to_hresult().value);
+                        ReportShaderCompileProgress({ShaderCompilePhase::Failed});
+                    }
+                    return;
+                }
+                if (g_stopping) return;
+                if (HWND window = g_dispatch) PostMessageW(window, kPrepareLiquidMessage, 0, 0);
+                if (HWND editor = g_editorWindow) PostMessageW(editor, kEditorThemeMessage, 0, 0);
+            }, nullptr, nullptr);
+            if (work) {
+                SubmitThreadpoolWork(work);
+            } else {
+                Wh_Log(L"[UWLIQUID] could not queue shader preparation error=%lu", GetLastError());
+                ReportShaderCompileProgress({ShaderCompilePhase::Failed});
+            }
+        }
+        return g_shaderProgress.load().phase == ShaderCompilePhase::Ready;
+    }
+
+    void Stop() {
+        PTP_WORK old{};
+        {
+            std::lock_guard lock(mutex);
+            old = std::exchange(work, nullptr);
+        }
+        if (old) {
+            WaitForThreadpoolWorkCallbacks(old, TRUE);
+            CloseThreadpoolWork(old);
+        }
+    }
+} g_liquidShaders;
+
 void ApplyBorder(LiquidRenderer::LensConstants& lens, DockBorder border, float scale) {
     lens.border[0] = border.color.R / 255.0f;
     lens.border[1] = border.color.G / 255.0f;
@@ -9833,7 +10386,7 @@ DockPointerBinding::DockPointerBinding(UIElement const& element, HWND taskbar) :
             auto root = find();
             if (!root || root->pointerOver == over) return;
             root->pointerOver = over;
-            if (root->hover.plate) RequestItemStateRefresh(root->hover.owner);
+            if (root->hover.plate || root->hover.widget) RequestItemStateRefresh(root->hover.owner);
         } catch (...) {}
     };
     moved = winrt::box_value(Input::PointerEventHandler([set](auto const&, auto const&) { set(true); }));
@@ -10016,6 +10569,67 @@ void EditorSamplerTick(SettingsEditor& editor) noexcept {
     UpdatePreviewForeground(editor);
 }
 
+void UpdateEditorShaderProgress(SettingsEditor& editor) noexcept {
+    if (!editor.shaderStatusBar || !editor.shaderStatusText ||
+        !editor.shaderProgressRing || !editor.shaderProgressBar)
+        return;
+    try {
+        auto progress = g_shaderProgress.load();
+        bool visible = progress.phase == ShaderCompilePhase::Compiling ||
+                       progress.phase == ShaderCompilePhase::Failed;
+        if (!visible) {
+            if (editor.shaderProgressRing.IsActive()) editor.shaderProgressRing.IsActive(false);
+            if (editor.shaderStatusBar.Visibility() != Visibility::Collapsed)
+                editor.shaderStatusBar.Visibility(Visibility::Collapsed);
+            return;
+        }
+        bool contrast = HighContrastActive();
+        bool dark = editor.content && editor.content.RequestedTheme() == ElementTheme::Dark;
+        winrt::Windows::UI::Color bgColor, borderColor;
+        if (contrast) {
+            COLORREF bg = GetSysColor(COLOR_WINDOW);
+            COLORREF fg = GetSysColor(COLOR_WINDOWTEXT);
+            bgColor = {255, GetRValue(bg), GetGValue(bg), GetBValue(bg)};
+            borderColor = {255, GetRValue(fg), GetGValue(fg), GetBValue(fg)};
+        } else {
+            bgColor = dark ? winrt::Windows::UI::Color{28, 255, 255, 255} : winrt::Windows::UI::Color{14, 0, 0, 0};
+            borderColor = dark ? winrt::Windows::UI::Color{44, 255, 255, 255} : winrt::Windows::UI::Color{28, 0, 0, 0};
+        }
+        auto existingBg = editor.shaderStatusBar.Background().try_as<Media::SolidColorBrush>();
+        if (!existingBg || existingBg.Color() != bgColor)
+            editor.shaderStatusBar.Background(Media::SolidColorBrush(bgColor));
+        auto existingBorder = editor.shaderStatusBar.BorderBrush().try_as<Media::SolidColorBrush>();
+        if (!existingBorder || existingBorder.Color() != borderColor)
+            editor.shaderStatusBar.BorderBrush(Media::SolidColorBrush(borderColor));
+        if (progress.phase == ShaderCompilePhase::Compiling) {
+            std::wstring label = progress.completed == progress.total
+                ? L"Finishing Liquid glass setup…"
+                : L"Compiling Liquid glass shader " + std::to_wstring(progress.completed + 1) +
+                  L" of " + std::to_wstring(progress.total) + L"…";
+            if (editor.shaderStatusText.Text() != label) editor.shaderStatusText.Text(label);
+            if (editor.shaderProgressRing.Visibility() != Visibility::Visible)
+                editor.shaderProgressRing.Visibility(Visibility::Visible);
+            if (!editor.shaderProgressRing.IsActive()) editor.shaderProgressRing.IsActive(true);
+            if (editor.shaderProgressBar.Visibility() != Visibility::Visible)
+                editor.shaderProgressBar.Visibility(Visibility::Visible);
+            editor.shaderProgressBar.Maximum(progress.total);
+            editor.shaderProgressBar.Value(progress.completed);
+        } else {
+            constexpr PCWSTR failedText = L"Couldn’t compile Liquid glass shaders. Re-enable the mod to try again.";
+            if (editor.shaderStatusText.Text() != failedText) editor.shaderStatusText.Text(failedText);
+            if (editor.shaderProgressRing.IsActive()) editor.shaderProgressRing.IsActive(false);
+            if (editor.shaderProgressRing.Visibility() != Visibility::Collapsed)
+                editor.shaderProgressRing.Visibility(Visibility::Collapsed);
+            if (editor.shaderProgressBar.Visibility() != Visibility::Collapsed)
+                editor.shaderProgressBar.Visibility(Visibility::Collapsed);
+        }
+        if (editor.shaderStatusBar.Visibility() != Visibility::Visible)
+            editor.shaderStatusBar.Visibility(Visibility::Visible);
+    } catch (...) {
+        Wh_Log(L"[UWSET] shader status update failed hr=%08X", winrt::to_hresult().value);
+    }
+}
+
 void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
     if (!editor.surface || editor.syncing || editor.updatingSurface) return;
     editor.updatingSurface = true;
@@ -10028,7 +10642,7 @@ void UpdateEditorSurface(SettingsEditor& editor, bool updateCards) noexcept {
         using namespace winrt::Windows::UI::ViewManagement;
         bool contrast = HighContrastActive();
         bool dark = editor.content.RequestedTheme() == ElementTheme::Dark;
-        bool glass = !contrast && editor.systemColors.AdvancedEffectsEnabled();
+        bool glass = !contrast && editor.systemColors.AdvancedEffectsEnabled() && g_liquidShaders.Ready();
         bool glassControls = glass && !editor.glassFailed;
         int appearance = (glassControls ? 0 : 1) + (dark ? 5 : 0) + (contrast ? 10 : 0);
         bool restyle = appearance != editor.surfaceAppearance;
@@ -10900,7 +11514,10 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
             return editor.controls[index].input.as<Controls::Primitives::Selector>().SelectedIndex();
         };
         bool dark = editor.content.RequestedTheme() == ElementTheme::Dark;
-        auto theme = highContrast ? DockTheme::Native : static_cast<DockTheme>(choice(FieldIndex(L"theme")));
+        auto selectedTheme = highContrast ? DockTheme::Native : static_cast<DockTheme>(choice(FieldIndex(L"theme")));
+        auto theme = selectedTheme;
+        bool shadersReady = theme != DockTheme::Liquid || g_liquidShaders.Ready();
+        if (theme == DockTheme::Liquid && !shadersReady) theme = DockTheme::Native;
         bool liquid = theme == DockTheme::Liquid;
         if (!liquid || preview.unavailable) CloseEditorPreview(editor);
         double dockHeight = preview.metrics.dockHeight;
@@ -11067,7 +11684,14 @@ void UpdateEditorPreview(SettingsEditor& editor) noexcept {
         preview.icons[2].Foreground(foreground(2));
         ++preview.foregroundRevision;
         preview.foregroundDirty=mode==FontColorMode::Adaptive;
-        preview.caption.Text(liquid && preview.unavailable ? L"Liquid preview unavailable" : L"Windows app samples");
+        auto shaderPhase = g_shaderProgress.load().phase;
+        preview.caption.Text(
+            selectedTheme == DockTheme::Liquid && !shadersReady && shaderPhase == ShaderCompilePhase::Compiling
+                ? L"Compiling Liquid glass shaders\u2026"
+                : (selectedTheme == DockTheme::Liquid && !shadersReady && shaderPhase == ShaderCompilePhase::Failed) ||
+                  (liquid && preview.unavailable)
+                    ? L"Liquid preview unavailable"
+                    : L"Windows app samples");
     } catch (...) {
         Wh_Log(L"[UWSET] preview failed hr=%08X", winrt::to_hresult().value);
         preview.unavailable = true;
@@ -11598,19 +12222,28 @@ void CollectTrayIconImages(
     }
 }
 
-std::optional<winrt::Windows::Foundation::Rect> ContentBox(FrameworkElement const& item, UIElement const& root) {
+std::optional<winrt::Windows::Foundation::Rect> ContentBox(
+    FrameworkElement const& item, UIElement const& root, bool useLayout = false) {
     std::optional<winrt::Windows::Foundation::Rect> result;
     unsigned remaining = 256;
-    auto visit = [&](auto&& self, FrameworkElement const& element, unsigned depth) -> void {
+    auto visit = [&](auto&& self, FrameworkElement const& element, unsigned depth, float x, float y) -> void {
         if (!element || !depth || !remaining) return;
         --remaining;
         if (element.Visibility() != Visibility::Visible || element.Opacity() == 0) return;
+        // Start's press scales its artwork. Keep the outline tied to layout
+        // in its direct parent, the repeater, throughout the press.
+        if (useLayout) {
+            auto offset = element.ActualOffset();
+            x += offset.x;
+            y += offset.y;
+        }
         auto image = element.try_as<Controls::Image>();
         auto text = element.try_as<Controls::TextBlock>();
         if (element.Name() == L"Icon" || (image && image.Source()) || (text && !text.Text().empty())) {
             if (element.ActualWidth() <= 0 || element.ActualHeight() <= 0) return;
-            auto box = element.TransformToVisual(root).TransformBounds(
-                {0, 0, static_cast<float>(element.ActualWidth()), static_cast<float>(element.ActualHeight())});
+            winrt::Windows::Foundation::Rect box{x, y, static_cast<float>(element.ActualWidth()),
+                                                 static_cast<float>(element.ActualHeight())};
+            if (!useLayout) box = element.TransformToVisual(root).TransformBounds(box);
             if (result) {
                 float left = std::min(result->X, box.X), top = std::min(result->Y, box.Y);
                 box = {left, top, std::max(result->X + result->Width, box.X + box.Width) - left,
@@ -11621,9 +12254,9 @@ std::optional<winrt::Windows::Foundation::Rect> ContentBox(FrameworkElement cons
         }
         int count = Media::VisualTreeHelper::GetChildrenCount(element);
         for (int i = 0; i < count && remaining; ++i)
-            self(self, Media::VisualTreeHelper::GetChild(element, i).try_as<FrameworkElement>(), depth - 1);
+            self(self, Media::VisualTreeHelper::GetChild(element, i).try_as<FrameworkElement>(), depth - 1, x, y);
     };
-    visit(visit, item, 16);
+    visit(visit, item, 16, 0, 0);
     return result;
 }
 
@@ -11864,7 +12497,12 @@ struct ButtonStateObserver {
             std::wstring_view view=name;
             result.pressed|=view.find(L"Pressed")!=view.npos;
             result.hovered|=result.pressed || view.find(L"PointerOver")!=view.npos;
-            result.active|=view.find(L"Active")!=view.npos || view.find(L"Checked")!=view.npos;
+            bool isActive=(view.find(L"Active")!=view.npos && view.find(L"Inactive")==view.npos &&
+                           view.find(L"InActive")==view.npos && view.find(L"NoActive")==view.npos &&
+                           view.find(L"NotActive")==view.npos) ||
+                          (view.find(L"Checked")!=view.npos && view.find(L"Unchecked")==view.npos &&
+                           view.find(L"UnChecked")==view.npos);
+            result.active|=isActive;
             result.attention|=IsAttentionStateName(view);
         }
         return result;
@@ -11912,6 +12550,7 @@ struct PlateTemplateValues {
     std::array<Setter,kPlateProperties> setters{nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
     std::array<winrt::Windows::Foundation::IInspectable,kPlateProperties> locals{};
     std::array<bool,kPlateProperties> managed{};
+    bool updating{};
 
     static DependencyProperty Property(PlateProperty property) {
         switch(property) {
@@ -11929,12 +12568,7 @@ struct PlateTemplateValues {
     bool Applied(PlateProperty property) const { return bool(setters[size_t(property)]); }
     static std::shared_ptr<PlateTemplateValues> Create(Controls::Border const& element) {
         std::array<bool,kPlateProperties> managed{};
-        for(size_t i=0;i<kPlateProperties;++i) {
-            auto property=PlateProperty(i);
-            bool brush=property==PlateProperty::Background || property==PlateProperty::BorderBrush;
-            auto local=element.ReadLocalValue(Property(property));
-            managed[i]=!brush || !local || winrt::get_class_name(local)==L"Windows.UI.Xaml.Data.BindingExpressionBase";
-        }
+        managed.fill(true);
         auto parent=Media::VisualTreeHelper::GetParent(element).try_as<FrameworkElement>();
         Controls::Control control{nullptr};
         for(unsigned depth=0;parent && depth<16;++depth) {
@@ -11944,7 +12578,8 @@ struct PlateTemplateValues {
         if(!control || !Media::VisualTreeHelper::GetChildrenCount(control)) return {};
         auto root=Media::VisualTreeHelper::GetChild(control,0).as<FrameworkElement>();
         auto templateOwner=control.try_as<Controls::IControlProtected>();
-        if(!templateOwner || templateOwner.GetTemplateChild(element.Name())!=element ||
+        auto elementName=element.Name();
+        if(!templateOwner || elementName.empty() || templateOwner.GetTemplateChild(elementName)!=element ||
            HasBrokenVisualStateGroups(root)) return {};
         auto result=std::make_shared<PlateTemplateValues>();
         result->managed=managed;
@@ -11962,6 +12597,8 @@ struct PlateTemplateValues {
         return result;
     }
     void Apply(PlateProperty property, winrt::Windows::Foundation::IInspectable const& value) {
+        bool wasUpdating = std::exchange(updating, true);
+        struct Reset { bool& flag; bool prev; ~Reset() { flag = prev; } } reset{updating, wasUpdating};
         auto i=size_t(property);
         // Re-enter to take precedence after a native group changes the same
         // property. GoToState(active) alone leaves an unchanged setter behind.
@@ -11980,6 +12617,8 @@ struct PlateTemplateValues {
         if(!VisualStateManager::GoToState(control,activeName,false)) winrt::throw_hresult(E_FAIL);
     }
     void Remove(PlateProperty property) {
+        bool wasUpdating = std::exchange(updating, true);
+        struct Reset { bool& flag; bool prev; ~Reset() { flag = prev; } } reset{updating, wasUpdating};
         auto i=size_t(property);
         if(!setters[i]) return;
         // A same-state update does not release removed setters. Leave first,
@@ -12061,6 +12700,9 @@ struct NativePlateFill : std::enable_shared_from_this<NativePlateFill> {
     std::array<int64_t,2> tokens{-1,-1};
     std::array<int64_t,2> opacityTokens{-1,-1};
     std::vector<std::pair<VisualStateGroup,VisualStateGroup::CurrentStateChanging_revoker>> stateChanging;
+    std::vector<std::pair<VisualStateGroup,VisualStateGroup::CurrentStateChanged_revoker>> stateChanged;
+    BrushTransition originalTransition{nullptr};
+    bool transitionOwned{};
     float factor{1};
     bool borders{true};
     bool updating{};
@@ -12126,6 +12768,17 @@ struct NativePlateFill : std::enable_shared_from_this<NativePlateFill> {
         refreshSucceeded=false;
         updating=true;
         struct Reset { bool& value; ~Reset(){value=false;} } reset{updating};
+        if (factor == 0) {
+            if (!transitionOwned) {
+                originalTransition = element.BackgroundTransition();
+                transitionOwned = true;
+                if (originalTransition) element.BackgroundTransition(nullptr);
+            }
+        } else if (transitionOwned) {
+            element.BackgroundTransition(originalTransition);
+            originalTransition = nullptr;
+            transitionOwned = false;
+        }
         for (size_t i=0;i<2;++i) {
             auto property=Property(i);
             bool templateProperty=templateValues && templateValues->Managed(Slot(i));
@@ -12283,14 +12936,33 @@ struct NativePlateFill : std::enable_shared_from_this<NativePlateFill> {
                                 self->ScheduleRefresh();
                             }
                         }));
+                    stateChanged.emplace_back(group,group.CurrentStateChanged(winrt::auto_revoke,
+                        [weak=weak_from_this()](auto const&,VisualStateChangedEventArgs const&) {
+                            if(auto self=weak.lock()) {
+                                if(self->updating || !self->element || g_stopping) return;
+                                if(self->factor==0 || !self->borders) {
+                                    try { self->Refresh(); return; }
+                                    catch (...) { Wh_Log(L"[UWITEM] sync fill refresh failed hr=%08X",winrt::to_hresult().value); }
+                                }
+                                self->ScheduleRefresh();
+                            }
+                        }));
                 }
             if(parent.try_as<Controls::Control>()) break;
             parent=Media::VisualTreeHelper::GetParent(parent).try_as<FrameworkElement>();
         }
         for (size_t i=0;i<2;++i)
             tokens[i]=element.RegisterPropertyChangedCallback(Property(i),
-                [weak=weak_from_this()](auto const&,auto const&) {
-                    if(auto self=weak.lock()) self->ScheduleRefresh();
+                [weak=weak_from_this(),i](auto const&,auto const&) {
+                    if(auto self=weak.lock()) {
+                        if(self->updating || !self->element || g_stopping ||
+                           (self->templateValues && self->templateValues->updating)) return;
+                        if(self->factor==0 || (!self->borders && (i==1 || self->element.Name()==L"BackgroundBorder"))) {
+                            try { self->Refresh(); return; }
+                            catch (...) { Wh_Log(L"[UWITEM] sync fill refresh failed hr=%08X",winrt::to_hresult().value); }
+                        }
+                        self->ScheduleRefresh();
+                    }
                 });
         Refresh();
     }
@@ -12298,6 +12970,13 @@ struct NativePlateFill : std::enable_shared_from_this<NativePlateFill> {
         if (!element) return;
         updating=true;
         stateChanging.clear();
+        stateChanged.clear();
+        if (transitionOwned) {
+            try { element.BackgroundTransition(originalTransition); }
+            catch (...) { Wh_Log(L"[UWITEM] transition restore failed hr=%08X",winrt::to_hresult().value); }
+            originalTransition=nullptr;
+            transitionOwned=false;
+        }
         for (size_t i=0;i<2;++i) {
             try {
                 if (tokens[i]>=0) element.UnregisterPropertyChangedCallback(Property(i),tokens[i]);
@@ -12345,19 +13024,38 @@ void ApplyPlateFill(Root::StatePlate& state, float factor, bool borders) {
 }
 
 ButtonStateObserver const* PlateObserver(Root const& root, Root::StatePlate const& state) {
-    if (state.trayHighlight) return state.trayStates.get();
+    if (state.trayHighlight || state.systemButton) return state.trayStates.get();
     auto source=std::find_if(root.sources.begin(),root.sources.end(),
         [&](auto const& value) { return value.identity==state.buttonOwner; });
     return source!=root.sources.end() ? source->states.get() : nullptr;
 }
 
+bool LiquidButtonsActive(Root const& root) {
+    return g_theme == DockTheme::Liquid && g_buttonHighlight && !HighContrastActive() && bool(root.dock.liquid);
+}
+
+bool TravellingHighlightActive(Root const& root) {
+    if (!g_buttonHighlight || HighContrastActive()) return false;
+    return g_theme == DockTheme::Liquid
+               ? bool(root.dock.liquid)
+               : (g_theme == DockTheme::Glass || g_theme == DockTheme::Frosted) && bool(root.dock.glassLayer);
+}
+
 void ApplyPlateAppearance(Root const& root, Root::StatePlate& state, bool glass, bool highContrast, bool elevation) {
     auto observer=elevation && !highContrast ? PlateObserver(root,state) : nullptr;
-    auto states=observer ? observer->Read() : ButtonStates{};
+    auto anyObserver=!highContrast ? PlateObserver(root,state) : nullptr;
+    auto states=anyObserver ? anyObserver->Read() : ButtonStates{};
+    bool liquidOwned=LiquidButtonsActive(root);
+    bool hoverOwned=TravellingHighlightActive(root);
     bool ours=observer && state.rim && !states.attention;
-    if(state.rim) state.rim.Opacity(!glass && ElevationShown(states) ? 1.f : 0.f);
-    if(highContrast || !(glass || ours || (observer && !state.trayHighlight))) { RestorePlateFill(state); return; }
-    ApplyPlateFill(state, glass || ours ? 0.f : 1.f, false);
+    bool liquidState=liquidOwned && anyObserver && (states.hovered || states.active || states.attention);
+    if(state.rim) {
+        bool showRim=!glass && !liquidOwned &&
+            (hoverOwned ? (states.active || states.attention) : ElevationShown(states));
+        state.rim.Opacity(showRim ? 1.f : 0.f);
+    }
+    if(highContrast || !(glass || ours || liquidState || (observer && !state.trayHighlight))) { RestorePlateFill(state); return; }
+    ApplyPlateFill(state, glass || ours || liquidState ? 0.f : 1.f, false);
     state.fillHidden=glass;
 }
 
@@ -12490,8 +13188,8 @@ ShapeVisual ElevationPlate(Visual const& plateVisual, CompositionRoundedRectangl
                            CompositionColorBrush& fill, bool dark, ButtonStates const& states) {
     auto compositor = plateVisual.Compositor();
     geometry = compositor.CreateRoundedRectangleGeometry();
-    geometry.Offset({0.5f, 0.5f});
-    auto size = compositor.CreateExpressionAnimation(L"Vector2(Max(0, plate.Size.X - 1), Max(0, plate.Size.Y - 1))");
+    geometry.Offset({0.25f, 0.25f});
+    auto size = compositor.CreateExpressionAnimation(L"Vector2(Max(0, plate.Size.X - 0.5), Max(0, plate.Size.Y - 0.5))");
     size.SetReferenceParameter(L"plate", plateVisual);
     geometry.StartAnimation(L"Size", size);
     fill = compositor.CreateColorBrush(ElevationFill(dark, states));
@@ -12499,7 +13197,7 @@ ShapeVisual ElevationPlate(Visual const& plateVisual, CompositionRoundedRectangl
     auto shape = compositor.CreateSpriteShape(geometry);
     shape.FillBrush(fill);
     shape.StrokeBrush(ElevationBorderBrush(compositor, dark));
-    shape.StrokeThickness(1);
+    shape.StrokeThickness(0.5f);
     auto visual = compositor.CreateShapeVisual();
     visual.RelativeSizeAdjustment({1, 1});
     visual.Shapes().Append(shape);
@@ -12582,11 +13280,14 @@ void PrepareStatePlate(Root& root, Root::StatePlate& state, PlateLook const& loo
             if(!state.rim && !Hosting::ElementCompositionPreview::GetElementChildVisual(plate)) {
                 state.rim=ElevationPlate(Hosting::ElementCompositionPreview::GetElementVisual(plate),
                                          state.rimGeometry,state.rimFill,theme==ElementTheme::Dark,states);
+                if (LiquidButtonsActive(root) ||
+                    (TravellingHighlightActive(root) && !(states.active || states.attention)))
+                    state.rim.Opacity(0.f);
                 state.rimTheme=theme; state.rimThemeReady=true;
                 Hosting::ElementCompositionPreview::SetElementChildVisual(plate,state.rim);
             }
             if(state.rim) {
-                float r=float(std::max(0.0,ButtonClipRadius(plate.ActualWidth()-1,plate.ActualHeight()-1,look.corner)-0.5));
+                float r=float(std::max(0.0,ButtonClipRadius(plate.ActualWidth()-0.5,plate.ActualHeight()-0.5,look.corner)-0.25));
                 state.rimGeometry.CornerRadius({r,r});
                 state.rimFill.Color(ElevationFill(theme==ElementTheme::Dark,states));
             }
@@ -12697,6 +13398,7 @@ void PrepareStatePlates(Root& root, FrameworkElement const& buttons,
         }
         state->trayHighlight=std::find(trayPlates.begin(),trayPlates.end(),plate)!=trayPlates.end();
         if(state->trayHighlight) {
+            state->systemButton=false;
             EnsurePlateTemplate(*state);
             if(!state->templateValues) continue;
             state->buttonOwner=CanonicalIdentity(state->templateValues->control);
@@ -12708,24 +13410,720 @@ void PrepareStatePlates(Root& root, FrameworkElement const& buttons,
             continue;
         }
         FrameworkElement owner{nullptr};
+        Controls::Control fallbackControl{nullptr};
+        bool skipSystemButton=false;
         auto node=plate.as<FrameworkElement>();
         for (unsigned depth=0; node && depth<16; ++depth) {
-            if (winrt::get_class_name(node)==L"Taskbar.TaskListButton") { owner=node; break; }
+            auto cls=winrt::get_class_name(node);
+            if (cls==L"Taskbar.TaskListButton") { owner=node; break; }
+            if (cls==L"Taskbar.SearchBoxLaunchListButton" || cls==L"SearchUx.SearchUI.SearchPillButton")
+                skipSystemButton=true;
+            if (!fallbackControl && node!=plate) fallbackControl=node.try_as<Controls::Control>();
             node=Media::VisualTreeHelper::GetParent(node).try_as<FrameworkElement>();
         }
-        state->buttonOwner=owner?CanonicalIdentity(owner):0;
-        auto source=std::find_if(root.sources.begin(),root.sources.end(),
-            [&](auto const& value) { return value.identity==state->buttonOwner; });
-        if(source!=root.sources.end() && source->included && !source->plate &&
-           plate.Name()==L"BackgroundElement")
-            source->plate=plate;
+        if (owner) {
+            state->systemButton=false;
+            state->trayStates.reset();
+            state->buttonOwner=CanonicalIdentity(owner);
+            auto source=std::find_if(root.sources.begin(),root.sources.end(),
+                [&](auto const& value) { return value.identity==state->buttonOwner; });
+            if(source!=root.sources.end() && source->included && !source->plate &&
+               plate.Name()==L"BackgroundElement")
+                source->plate=plate;
+        } else {
+            state->systemButton=false;
+            state->buttonOwner=0;
+            if (!skipSystemButton) {
+                EnsurePlateTemplate(*state);
+                auto control=(state->templateValues && state->templateValues->control)
+                    ? state->templateValues->control : fallbackControl;
+                if (control) {
+                    auto cls=winrt::get_class_name(control);
+                    bool broken=Media::VisualTreeHelper::GetChildrenCount(control)>0 &&
+                        HasBrokenVisualStateGroups(
+                            Media::VisualTreeHelper::GetChild(control,0).try_as<FrameworkElement>());
+                    if (!broken && cls!=L"Taskbar.SearchBoxLaunchListButton" &&
+                        cls!=L"SearchUx.SearchUI.SearchPillButton") {
+                        state->systemButton=true;
+                        state->buttonOwner=CanonicalIdentity(control);
+                        if (!state->trayStates) {
+                            auto sibling=std::find_if(root.statePlates.begin(),root.statePlates.end(),
+                                [&](auto const& other) {
+                                    return &other!=&*state && other.systemButton &&
+                                           other.buttonOwner==state->buttonOwner && other.trayStates;
+                                });
+                            if (sibling!=root.statePlates.end()) {
+                                state->trayStates=sibling->trayStates;
+                            } else {
+                                state->trayStates=std::make_shared<ButtonStateObserver>();
+                                state->trayStates->Attach(control,state->buttonOwner);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!state->systemButton) state->trayStates.reset();
+        }
         PrepareStatePlate(root, *state, ButtonPlateLook(buttonInsets, false));
     }
+}
+
+bool BrushHasAlpha(Media::Brush const& brush) {
+    if (!brush || brush.Opacity() <= 0.01) return false;
+    if (auto solid = brush.try_as<Media::SolidColorBrush>()) return solid.Color().A > 0;
+    if (auto gradient = brush.try_as<Media::LinearGradientBrush>()) {
+        for (auto const& stop : gradient.GradientStops())
+            if (stop.Color().A > 0) return true;
+        return false;
+    }
+    return true;
+}
+
+bool WidgetSurfaceBrushProps(FrameworkElement const& element, DependencyProperty& bgProp, DependencyProperty& borderProp) {
+    bgProp = nullptr;
+    borderProp = nullptr;
+    if (!element) return false;
+    if (element.try_as<Controls::Border>()) {
+        bgProp = Controls::Border::BackgroundProperty();
+        borderProp = Controls::Border::BorderBrushProperty();
+        return true;
+    }
+    if (element.try_as<Controls::ContentPresenter>()) {
+        bgProp = Controls::ContentPresenter::BackgroundProperty();
+        borderProp = Controls::ContentPresenter::BorderBrushProperty();
+        return true;
+    }
+    if (element.try_as<Controls::Panel>()) {
+        bgProp = Controls::Panel::BackgroundProperty();
+        return true;
+    }
+    return false;
+}
+
+bool WidgetInsideDock(Root const& root, FrameworkElement const& element) {
+    if (!element || !root.dock.background || element.Visibility() != Visibility::Visible) return false;
+    double w = element.ActualWidth(), h = element.ActualHeight();
+    if (w <= 2 || h <= 2) return false;
+    try {
+        auto transform = element.TransformToVisual(root.dock.background);
+        auto tl = transform.TransformPoint({0, 0});
+        auto br = transform.TransformPoint({float(w), float(h)});
+        if (!std::isfinite(tl.X) || !std::isfinite(tl.Y) || !std::isfinite(br.X) || !std::isfinite(br.Y)) return false;
+        double cx = (tl.X + br.X) * 0.5, cy = (tl.Y + br.Y) * 0.5;
+        double left = 0, top = 0, right = root.dock.background.ActualWidth(), bottom = root.dock.background.ActualHeight();
+        if (root.dock.geometry) {
+            auto off = root.dock.geometry.Offset();
+            auto sz = root.dock.geometry.Size();
+            if (sz.x > 0 && sz.y > 0) {
+                left = off.x; top = off.y; right = off.x + sz.x; bottom = off.y + sz.y;
+            }
+        }
+        return cx >= left - 2 && cx <= right + 2 && cy >= top - 2 && cy <= bottom + 2;
+    } catch (...) {
+        return false;
+    }
+}
+
+struct WidgetSurfaceGuard : std::enable_shared_from_this<WidgetSurfaceGuard> {
+    uintptr_t owner{};
+    Root::WidgetPlate::Kind kind{Root::WidgetPlate::Kind::Generic};
+    FrameworkElement hitElement{nullptr};
+    FrameworkElement surfaceElement{nullptr};
+    FrameworkElement companionBg{nullptr};
+    DependencyProperty bgProp{nullptr};
+    DependencyProperty borderProp{nullptr};
+    bool hovered{}, pressed{}, wantsSurface{}, companionVisible{};
+    bool suppressed{}, updating{};
+    bool opacityOwned{}, companionOpacityOwned{}, brushOwned{}, transitionOwned{}, ptrAttached{};
+    double originalOpacity{1.0}, originalCompanionOpacity{1.0};
+    winrt::Windows::Foundation::IInspectable originalBg{nullptr}, originalBorder{nullptr};
+    Data::Binding originalBgBinding{nullptr}, originalBorderBinding{nullptr};
+    BrushTransition originalTransition{nullptr};
+    Media::SolidColorBrush transparentBrush{nullptr};
+    std::shared_ptr<PlateTemplateValues> templateValues;
+    winrt::Windows::Foundation::IInspectable ptrEntered{nullptr}, ptrExited{nullptr},
+        ptrPressed{nullptr}, ptrReleased{nullptr}, ptrCanceled{nullptr};
+    int64_t bgToken{-1}, borderToken{-1}, opacityToken{-1}, compVisToken{-1}, compOpToken{-1}, compBgToken{-1};
+    std::vector<std::pair<VisualStateGroup, VisualStateGroup::CurrentStateChanged_revoker>> vsmChanged;
+
+    bool IsOpacityMode() const { return kind == Root::WidgetPlate::Kind::MediaCard; }
+
+    bool HasCardOutline() const {
+        if (kind != Root::WidgetPlate::Kind::GenericCard || !borderProp || !surfaceElement) return false;
+        auto border = surfaceElement.try_as<Controls::Border>();
+        if (!border) return false;
+        auto t = border.BorderThickness();
+        return (t.Left > 0 || t.Top > 0 || t.Right > 0 || t.Bottom > 0) &&
+               BrushHasAlpha(surfaceElement.GetValue(borderProp).try_as<Media::Brush>());
+    }
+
+    void ApplyBrushSuppression() {
+        if (!surfaceElement || !bgProp) return;
+        if (!transparentBrush) transparentBrush = Media::SolidColorBrush({0, 0, 0, 0});
+        updating = true;
+        struct Reset { bool& flag; ~Reset() { flag = false; } } reset{updating};
+        try {
+            if (!brushOwned) {
+                auto currentBg = surfaceElement.GetValue(bgProp).try_as<Media::Brush>();
+                if (currentBg != transparentBrush) wantsSurface = BrushHasAlpha(currentBg) || HasCardOutline();
+                originalBg = ReadPlateLocalValue(surfaceElement, bgProp, originalBgBinding);
+                if (borderProp) originalBorder = ReadPlateLocalValue(surfaceElement, borderProp, originalBorderBinding);
+                brushOwned = true;
+            }
+            if (auto border = surfaceElement.try_as<Controls::Border>(); border && !transitionOwned) {
+                originalTransition = border.BackgroundTransition();
+                transitionOwned = true;
+                if (originalTransition) border.BackgroundTransition(nullptr);
+            }
+            if (templateValues && templateValues->Managed(PlateProperty::Background)) {
+                if (surfaceElement.GetValue(bgProp).try_as<Media::Brush>() != transparentBrush ||
+                    !templateValues->Applied(PlateProperty::Background))
+                    templateValues->Apply(PlateProperty::Background, transparentBrush);
+                if (borderProp && templateValues->Managed(PlateProperty::BorderBrush) &&
+                    (surfaceElement.GetValue(borderProp).try_as<Media::Brush>() != transparentBrush ||
+                     !templateValues->Applied(PlateProperty::BorderBrush)))
+                    templateValues->Apply(PlateProperty::BorderBrush, transparentBrush);
+            } else {
+                if (surfaceElement.GetValue(bgProp).try_as<Media::Brush>() != transparentBrush)
+                    surfaceElement.SetValue(bgProp, transparentBrush);
+                if (borderProp && surfaceElement.GetValue(borderProp).try_as<Media::Brush>() != transparentBrush)
+                    surfaceElement.SetValue(borderProp, transparentBrush);
+            }
+        } catch (...) {
+            Wh_Log(L"[UWWIDGET] brush suppress failed hr=%08X", winrt::to_hresult().value);
+        }
+    }
+
+    void RestoreBrushSuppression() {
+        if (!surfaceElement) return;
+        updating = true;
+        struct Reset { bool& flag; ~Reset() { flag = false; } } reset{updating};
+        try {
+            if (transitionOwned) {
+                if (auto border = surfaceElement.try_as<Controls::Border>())
+                    border.BackgroundTransition(originalTransition);
+                originalTransition = nullptr;
+                transitionOwned = false;
+            }
+            if (templateValues) {
+                templateValues->Remove(PlateProperty::Background);
+                templateValues->Remove(PlateProperty::BorderBrush);
+            }
+            if (brushOwned && bgProp) {
+                if (!templateValues || !templateValues->Managed(PlateProperty::Background)) {
+                    auto restoreProp = [&](DependencyProperty const& prop,
+                                           winrt::Windows::Foundation::IInspectable const& orig,
+                                           Data::Binding const& binding) {
+                        if (!prop) return;
+                        auto cur = surfaceElement.GetValue(prop);
+                        auto loc = surfaceElement.ReadLocalValue(prop);
+                        if (cur != transparentBrush && loc != transparentBrush) return;
+                        if (binding) surfaceElement.SetBinding(prop, binding);
+                        else if (!orig || orig == DependencyProperty::UnsetValue()) surfaceElement.ClearValue(prop);
+                        else surfaceElement.SetValue(prop, orig);
+                    };
+                    restoreProp(bgProp, originalBg, originalBgBinding);
+                    restoreProp(borderProp, originalBorder, originalBorderBinding);
+                }
+                originalBg = nullptr; originalBorder = nullptr;
+                originalBgBinding = nullptr; originalBorderBinding = nullptr;
+                brushOwned = false;
+            }
+        } catch (...) {
+            Wh_Log(L"[UWWIDGET] brush restore failed hr=%08X", winrt::to_hresult().value);
+        }
+    }
+
+    void ApplyOpacitySuppression() {
+        updating = true;
+        struct Reset { bool& flag; ~Reset() { flag = false; } } reset{updating};
+        try {
+            if (surfaceElement) {
+                if (!opacityOwned) {
+                    originalOpacity = surfaceElement.Opacity();
+                    opacityOwned = true;
+                }
+                if (surfaceElement.Opacity() != 0.0) surfaceElement.Opacity(0.0);
+            }
+            if (companionBg) {
+                companionVisible = companionBg.Visibility() == Visibility::Visible;
+                if (!companionOpacityOwned) {
+                    originalCompanionOpacity = companionBg.Opacity();
+                    companionOpacityOwned = true;
+                }
+                if (companionBg.Opacity() != 0.0) companionBg.Opacity(0.0);
+            }
+        } catch (...) {
+            Wh_Log(L"[UWWIDGET] opacity suppress failed hr=%08X", winrt::to_hresult().value);
+        }
+    }
+
+    void RestoreOpacitySuppression() {
+        updating = true;
+        struct Reset { bool& flag; ~Reset() { flag = false; } } reset{updating};
+        try {
+            if (opacityOwned && surfaceElement) {
+                if (surfaceElement.Opacity() == 0.0) surfaceElement.Opacity(originalOpacity);
+                opacityOwned = false;
+            }
+            if (companionOpacityOwned && companionBg) {
+                if (companionBg.Opacity() == 0.0) companionBg.Opacity(originalCompanionOpacity);
+                companionOpacityOwned = false;
+            }
+        } catch (...) {
+            Wh_Log(L"[UWWIDGET] opacity restore failed hr=%08X", winrt::to_hresult().value);
+        }
+    }
+
+    void SetSuppressed(bool enable) {
+        if (suppressed == enable) {
+            if (enable) {
+                if (IsOpacityMode()) ApplyOpacitySuppression();
+                else ApplyBrushSuppression();
+            }
+            return;
+        }
+        suppressed = enable;
+        if (enable) {
+            if (IsOpacityMode()) ApplyOpacitySuppression();
+            else ApplyBrushSuppression();
+        } else {
+            if (IsOpacityMode()) RestoreOpacitySuppression();
+            else RestoreBrushSuppression();
+        }
+    }
+
+    void AttachVsm(FrameworkElement const& node, unsigned depth = 4) {
+        if (!node || !depth) return;
+        if (!HasBrokenVisualStateGroups(node))
+            for (auto const& group : VisualStateManager::GetVisualStateGroups(node)) {
+                if (std::wstring_view(group.Name()).starts_with(L"UWPlate_")) continue;
+                vsmChanged.emplace_back(group, group.CurrentStateChanged(winrt::auto_revoke,
+                    [weak = weak_from_this()](auto const&, VisualStateChangedEventArgs const&) {
+                        if (auto self = weak.lock()) {
+                            if (self->updating || g_stopping) return;
+                            if (self->suppressed && !self->IsOpacityMode()) self->ApplyBrushSuppression();
+                        }
+                    }));
+            }
+        int count = Media::VisualTreeHelper::GetChildrenCount(node);
+        for (int i = 0; i < count; ++i)
+            AttachVsm(Media::VisualTreeHelper::GetChild(node, i).try_as<FrameworkElement>(), depth - 1);
+    }
+
+    void Attach(uintptr_t id, Root::WidgetPlate::Kind widgetKind, FrameworkElement const& hit,
+                FrameworkElement const& surface, FrameworkElement const& companion) {
+        owner = id;
+        kind = widgetKind;
+        hitElement = hit;
+        surfaceElement = surface;
+        companionBg = companion;
+        if (IsOpacityMode()) {
+            if (surfaceElement) {
+                opacityToken = surfaceElement.RegisterPropertyChangedCallback(UIElement::OpacityProperty(),
+                    [weak = weak_from_this()](auto const&, auto const&) {
+                        if (auto self = weak.lock()) {
+                            if (self->updating || !self->suppressed || g_stopping) return;
+                            try {
+                                double cur = self->surfaceElement.Opacity();
+                                if (cur > 0.001) self->originalOpacity = cur;
+                                self->ApplyOpacitySuppression();
+                            } catch (...) {}
+                        }
+                    });
+            }
+            if (companionBg) {
+                companionVisible = companionBg.Visibility() == Visibility::Visible;
+                compVisToken = companionBg.RegisterPropertyChangedCallback(UIElement::VisibilityProperty(),
+                    [weak = weak_from_this()](auto const&, auto const&) {
+                        if (auto self = weak.lock()) {
+                            if (g_stopping) return;
+                            try {
+                                bool vis = self->companionBg.Visibility() == Visibility::Visible;
+                                if (vis != self->companionVisible) {
+                                    self->companionVisible = vis;
+                                    RequestItemStateRefresh(self->owner);
+                                }
+                            } catch (...) {}
+                        }
+                    });
+                compOpToken = companionBg.RegisterPropertyChangedCallback(UIElement::OpacityProperty(),
+                    [weak = weak_from_this()](auto const&, auto const&) {
+                        if (auto self = weak.lock()) {
+                            if (self->updating || !self->suppressed || g_stopping) return;
+                            try {
+                                double cur = self->companionBg.Opacity();
+                                if (cur > 0.001) self->originalCompanionOpacity = cur;
+                                self->ApplyOpacitySuppression();
+                            } catch (...) {}
+                        }
+                    });
+                if (companionBg.try_as<Controls::Border>()) {
+                    compBgToken = companionBg.RegisterPropertyChangedCallback(Controls::Border::BackgroundProperty(),
+                        [weak = weak_from_this()](auto const&, auto const&) {
+                            if (auto self = weak.lock(); self && !g_stopping) RequestItemStateRefresh(self->owner);
+                        });
+                }
+            }
+            return;
+        }
+        if (WidgetSurfaceBrushProps(surfaceElement, bgProp, borderProp)) {
+            try {
+                wantsSurface = BrushHasAlpha(surfaceElement.GetValue(bgProp).try_as<Media::Brush>()) || HasCardOutline();
+            } catch (...) {}
+            bgToken = surfaceElement.RegisterPropertyChangedCallback(bgProp,
+                [weak = weak_from_this()](auto const&, auto const&) {
+                    if (auto self = weak.lock()) {
+                        if (self->updating || !self->surfaceElement || g_stopping ||
+                            (self->templateValues && self->templateValues->updating)) return;
+                        try {
+                            auto cur = self->surfaceElement.GetValue(self->bgProp).try_as<Media::Brush>();
+                            if (cur == self->transparentBrush) return;
+                            if (self->brushOwned)
+                                self->originalBg = ReadPlateLocalValue(self->surfaceElement, self->bgProp, self->originalBgBinding);
+                            bool nextWants = BrushHasAlpha(cur);
+                            if (self->suppressed) self->ApplyBrushSuppression();
+                            if (nextWants != self->wantsSurface) {
+                                self->wantsSurface = nextWants;
+                                RequestItemStateRefresh(self->owner);
+                            }
+                        } catch (...) {}
+                    }
+                });
+            if (borderProp) {
+                borderToken = surfaceElement.RegisterPropertyChangedCallback(borderProp,
+                    [weak = weak_from_this()](auto const&, auto const&) {
+                        if (auto self = weak.lock()) {
+                            if (self->updating || !self->surfaceElement || g_stopping) return;
+                            try {
+                                auto cur = self->surfaceElement.GetValue(self->borderProp).try_as<Media::Brush>();
+                                if (cur == self->transparentBrush) return;
+                                if (self->brushOwned)
+                                    self->originalBorder = ReadPlateLocalValue(self->surfaceElement, self->borderProp, self->originalBorderBinding);
+                                if (self->suppressed) self->ApplyBrushSuppression();
+                            } catch (...) {}
+                        }
+                    });
+            }
+        }
+        if (kind == Root::WidgetPlate::Kind::MediaButton || kind == Root::WidgetPlate::Kind::Generic) {
+            if (auto border = surfaceElement.try_as<Controls::Border>())
+                templateValues = PlateTemplateValues::Create(border);
+            AttachVsm(hitElement);
+        }
+        if (hitElement && (kind == Root::WidgetPlate::Kind::TrayAgenda ||
+                           kind == Root::WidgetPlate::Kind::Generic ||
+                           kind == Root::WidgetPlate::Kind::GenericCard)) {
+            auto setPtr = [weak = weak_from_this()](bool isHover, bool isPress, bool updateHover, bool updatePress) {
+                return winrt::box_value(Input::PointerEventHandler(
+                    [weak, isHover, isPress, updateHover, updatePress](auto const&, auto const&) {
+                        if (auto self = weak.lock(); self && !g_stopping) {
+                            bool changed = false;
+                            if (updateHover && self->hovered != isHover) { self->hovered = isHover; changed = true; }
+                            if (updatePress && self->pressed != isPress) { self->pressed = isPress; changed = true; }
+                            if (changed) RequestItemStateRefresh(self->owner);
+                        }
+                    }));
+            };
+            ptrEntered = setPtr(true, false, true, false);
+            ptrExited = setPtr(false, false, true, true);
+            ptrPressed = setPtr(true, true, true, true);
+            ptrReleased = setPtr(true, false, false, true);
+            ptrCanceled = setPtr(false, false, true, true);
+            try {
+                hitElement.AddHandler(UIElement::PointerEnteredEvent(), ptrEntered, true);
+                hitElement.AddHandler(UIElement::PointerExitedEvent(), ptrExited, true);
+                hitElement.AddHandler(UIElement::PointerPressedEvent(), ptrPressed, true);
+                hitElement.AddHandler(UIElement::PointerReleasedEvent(), ptrReleased, true);
+                hitElement.AddHandler(UIElement::PointerCanceledEvent(), ptrCanceled, true);
+                ptrAttached = true;
+            } catch (...) {
+                Wh_Log(L"[UWWIDGET] pointer attach failed hr=%08X", winrt::to_hresult().value);
+            }
+        }
+    }
+
+    void Restore() noexcept {
+        suppressed = false;
+        vsmChanged.clear();
+        if (ptrAttached && hitElement) {
+            try {
+                hitElement.RemoveHandler(UIElement::PointerEnteredEvent(), ptrEntered);
+                hitElement.RemoveHandler(UIElement::PointerExitedEvent(), ptrExited);
+                hitElement.RemoveHandler(UIElement::PointerPressedEvent(), ptrPressed);
+                hitElement.RemoveHandler(UIElement::PointerReleasedEvent(), ptrReleased);
+                hitElement.RemoveHandler(UIElement::PointerCanceledEvent(), ptrCanceled);
+            } catch (...) {}
+            ptrAttached = false;
+        }
+        if (surfaceElement) {
+            try {
+                if (bgToken >= 0 && bgProp) surfaceElement.UnregisterPropertyChangedCallback(bgProp, bgToken);
+                if (borderToken >= 0 && borderProp) surfaceElement.UnregisterPropertyChangedCallback(borderProp, borderToken);
+                if (opacityToken >= 0) surfaceElement.UnregisterPropertyChangedCallback(UIElement::OpacityProperty(), opacityToken);
+            } catch (...) {}
+        }
+        if (companionBg) {
+            try {
+                if (compVisToken >= 0) companionBg.UnregisterPropertyChangedCallback(UIElement::VisibilityProperty(), compVisToken);
+                if (compOpToken >= 0) companionBg.UnregisterPropertyChangedCallback(UIElement::OpacityProperty(), compOpToken);
+                if (compBgToken >= 0) companionBg.UnregisterPropertyChangedCallback(Controls::Border::BackgroundProperty(), compBgToken);
+            } catch (...) {}
+        }
+        bgToken = borderToken = opacityToken = compVisToken = compOpToken = compBgToken = -1;
+        if (IsOpacityMode()) RestoreOpacitySuppression();
+        else RestoreBrushSuppression();
+        templateValues.reset();
+        hitElement = nullptr;
+        surfaceElement = nullptr;
+        companionBg = nullptr;
+    }
+
+    ~WidgetSurfaceGuard() { Restore(); }
+};
+
+void RestoreWidgetPlate(Root::WidgetPlate& widget) {
+    widget.states.reset();
+    if (widget.guard) widget.guard->Restore();
+    widget.guard.reset();
+    widget.hitElement = nullptr;
+    widget.surfaceElement = nullptr;
+    widget.companionBg = nullptr;
+    widget.stateRefreshPending = false;
+}
+
+void RestoreWidgetPlates(Root& root) {
+    for (auto& widget : root.widgetPlates) RestoreWidgetPlate(widget);
+    root.widgetPlates.clear();
+}
+
+void SyncWidgetSuppression(Root& root) {
+    bool liquidOwned = LiquidButtonsActive(root);
+    bool hoverOwned = TravellingHighlightActive(root);
+    for (auto& widget : root.widgetPlates) {
+        if (!widget.guard) continue;
+        bool inside = WidgetInsideDock(root, widget.surfaceElement);
+        bool hoveredHere = hoverOwned && root.hover.widget && root.hover.widget == widget.surfaceElement &&
+                           (root.hover.live || root.pointerOver);
+        widget.guard->SetSuppressed(inside && (liquidOwned || hoveredHere));
+    }
+}
+
+FrameworkElement FindNamedDescendant(FrameworkElement const& parent, std::wstring_view target, unsigned depth = 12) {
+    if (!parent || !depth) return nullptr;
+    if (std::wstring_view(parent.Name()) == target) return parent;
+    int count = Media::VisualTreeHelper::GetChildrenCount(parent);
+    for (int i = 0; i < count; ++i) {
+        auto child = Media::VisualTreeHelper::GetChild(parent, i).try_as<FrameworkElement>();
+        if (!child) continue;
+        if (auto found = FindNamedDescendant(child, target, depth - 1)) return found;
+    }
+    return nullptr;
+}
+
+bool HasStatePlateDescendant(FrameworkElement const& parent, unsigned depth = 6) {
+    if (!parent || !depth) return false;
+    if (auto b = parent.try_as<Controls::Border>(); b && b.Name() == L"BackgroundElement") return true;
+    int count = Media::VisualTreeHelper::GetChildrenCount(parent);
+    for (int i = 0; i < count; ++i) {
+        auto child = Media::VisualTreeHelper::GetChild(parent, i).try_as<FrameworkElement>();
+        if (child && HasStatePlateDescendant(child, depth - 1)) return true;
+    }
+    return false;
+}
+
+bool IsNativeTaskbarClass(std::wstring_view cls) {
+    return cls.starts_with(L"Taskbar.") || cls.starts_with(L"SystemTray.") || cls.starts_with(L"SearchUx.");
+}
+
+bool HasNativeTaskbarDescendant(FrameworkElement const& parent, unsigned depth = 4) {
+    if (!parent || !depth) return false;
+    int count = Media::VisualTreeHelper::GetChildrenCount(parent);
+    for (int i = 0; i < count; ++i) {
+        auto child = Media::VisualTreeHelper::GetChild(parent, i).try_as<FrameworkElement>();
+        if (!child) continue;
+        if (IsNativeTaskbarClass(std::wstring_view(winrt::get_class_name(child)))) return true;
+        if (HasNativeTaskbarDescendant(child, depth - 1)) return true;
+    }
+    return false;
+}
+
+bool HasVisibleCardSurface(FrameworkElement const& element, std::vector<Root::WidgetPlate> const& existing) {
+    for (auto const& item : existing)
+        if (item.surfaceElement == element && item.guard && (item.guard->wantsSurface || item.guard->brushOwned))
+            return true;
+    DependencyProperty bgProp{nullptr}, borderProp{nullptr};
+    if (!WidgetSurfaceBrushProps(element, bgProp, borderProp)) return false;
+    try {
+        if (bgProp && BrushHasAlpha(element.GetValue(bgProp).try_as<Media::Brush>())) return true;
+        if (auto border = element.try_as<Controls::Border>(); border && borderProp) {
+            auto t = border.BorderThickness();
+            if ((t.Left > 0 || t.Top > 0 || t.Right > 0 || t.Bottom > 0) &&
+                BrushHasAlpha(element.GetValue(borderProp).try_as<Media::Brush>()))
+                return true;
+        }
+    } catch (...) {}
+    return false;
+}
+
+struct DiscoveredWidget {
+    Root::WidgetPlate::Kind kind{Root::WidgetPlate::Kind::Generic};
+    FrameworkElement hitElement{nullptr};
+    FrameworkElement surfaceElement{nullptr};
+    FrameworkElement companionBg{nullptr};
+    bool inTray{};
+};
+
+void CollectWidgetCandidates(FrameworkElement const& container, bool inTray, ModOverrideMode mode,
+                             double maxCardWidth, std::vector<Root::WidgetPlate> const& existing,
+                             std::vector<DiscoveredWidget>& out, unsigned depth = 6, bool rootLevel = true,
+                             bool insideCard = false) {
+    if (!container || !depth || mode == ModOverrideMode::Off) return;
+    bool aggressive = mode == ModOverrideMode::Aggressive;
+    int count = Media::VisualTreeHelper::GetChildrenCount(container);
+    for (int i = 0; i < count; ++i) {
+        auto child = Media::VisualTreeHelper::GetChild(container, i).try_as<FrameworkElement>();
+        if (!child) continue;
+        auto name = child.Name();
+        std::wstring_view nameView = name;
+        if (nameView == L"TrayAgenda_Widget") {
+            if (auto btn = child.try_as<Controls::Button>()) {
+                if (auto border = btn.Content().try_as<Controls::Border>())
+                    out.push_back({Root::WidgetPlate::Kind::TrayAgenda, btn, border, nullptr, inTray});
+            }
+            continue;
+        }
+        if (nameView == L"FluentMediaBar") {
+            auto outer = FindNamedDescendant(child, L"FluentMedia_OuterBorder", 4);
+            auto bg = FindNamedDescendant(child, L"FluentMedia_Background", 4);
+            if (outer) out.push_back({Root::WidgetPlate::Kind::MediaCard, outer, outer, bg, inTray});
+            if (auto panel = FindNamedDescendant(child, L"FluentMedia_PanelGrid", 4)) {
+                auto collectMediaButtons = [&](auto&& self, FrameworkElement const& node, unsigned d) -> void {
+                    if (!node || !d) return;
+                    if (auto btn = node.try_as<Controls::Button>()) {
+                        std::wstring_view bn = btn.Name();
+                        if (bn.starts_with(L"FluentMedia_") && bn != L"FluentMedia_OuterBorder") {
+                            if (Media::VisualTreeHelper::GetChildrenCount(btn) > 0) {
+                                if (auto tmplRoot = Media::VisualTreeHelper::GetChild(btn, 0).try_as<Controls::Border>())
+                                    out.push_back({Root::WidgetPlate::Kind::MediaButton, btn, tmplRoot, nullptr, inTray});
+                            }
+                            return;
+                        }
+                    }
+                    int n = Media::VisualTreeHelper::GetChildrenCount(node);
+                    for (int k = 0; k < n; ++k)
+                        self(self, Media::VisualTreeHelper::GetChild(node, k).try_as<FrameworkElement>(), d - 1);
+                };
+                collectMediaButtons(collectMediaButtons, panel, 6);
+            }
+            continue;
+        }
+        if (nameView == L"TaskbarFrameRepeater" || nameView == L"ShowDesktopStack" ||
+            nameView == L"NotificationAreaIcons" || nameView == L"ControlCenterButton" ||
+            nameView == L"NotificationCenterButton" || nameView == L"TaskbarBackground")
+            continue;
+        auto cls = winrt::get_class_name(child);
+        if (IsNativeTaskbarClass(std::wstring_view(cls))) continue;
+        if (auto btn = child.try_as<Controls::Primitives::ButtonBase>()) {
+            if (!HasStatePlateDescendant(btn)) {
+                FrameworkElement surface{nullptr};
+                if (auto contentBorder = btn.Content().try_as<Controls::Border>()) {
+                    surface = contentBorder;
+                } else if (Media::VisualTreeHelper::GetChildrenCount(btn) > 0) {
+                    auto tmpl = Media::VisualTreeHelper::GetChild(btn, 0).try_as<FrameworkElement>();
+                    DependencyProperty bgP{nullptr}, bdP{nullptr};
+                    if (WidgetSurfaceBrushProps(tmpl, bgP, bdP)) surface = tmpl;
+                }
+                if (surface)
+                    out.push_back({Root::WidgetPlate::Kind::Generic, btn, surface, nullptr, inTray});
+            }
+            continue;
+        }
+        bool isContainer = bool(child.try_as<Controls::Panel>()) || bool(child.try_as<Controls::Border>()) ||
+                           bool(child.try_as<Controls::ContentPresenter>());
+        bool childIsCard = false;
+        if (aggressive && !insideCard && isContainer && nameView != L"RootGrid" && nameView != L"SystemTrayFrameGrid") {
+            double w = child.ActualWidth(), h = child.ActualHeight();
+            if (child.Visibility() == Visibility::Visible && w >= 16 && h >= 16 &&
+                (maxCardWidth <= 0 || w < maxCardWidth) &&
+                HasVisibleCardSurface(child, existing) &&
+                !HasStatePlateDescendant(child) && !HasNativeTaskbarDescendant(child)) {
+                out.push_back({Root::WidgetPlate::Kind::GenericCard, child, child, nullptr, inTray});
+                childIsCard = true;
+            }
+        }
+        if ((aggressive || rootLevel) && (isContainer || (aggressive && child.try_as<Controls::UserControl>())))
+            CollectWidgetCandidates(child, inTray, mode, maxCardWidth, existing, out, depth - 1, false,
+                                    insideCard || childIsCard);
+    }
+}
+
+void PrepareWidgetPlates(Root& root, FrameworkElement const& grid, FrameworkElement const& tray) {
+    if (g_modOverrideMode == ModOverrideMode::Off) {
+        if (root.hover.widget) root.hover = {};
+        RestoreWidgetPlates(root);
+        return;
+    }
+    std::vector<DiscoveredWidget> found;
+    double maxCardWidth = root.dock.background ? root.dock.background.ActualWidth() * 0.65 : 0.0;
+    unsigned maxDepth = g_modOverrideMode == ModOverrideMode::Aggressive ? 6u : 4u;
+    try {
+        if (tray) {
+            auto trayGrid = FindNamedDescendant(tray, L"SystemTrayFrameGrid", 6);
+            CollectWidgetCandidates(trayGrid ? trayGrid : tray, true, g_modOverrideMode,
+                                    maxCardWidth, root.widgetPlates, found, maxDepth);
+        }
+        if (grid)
+            CollectWidgetCandidates(grid, false, g_modOverrideMode,
+                                    maxCardWidth, root.widgetPlates, found, maxDepth);
+    } catch (...) {
+        Wh_Log(L"[UWWIDGET] discovery failed hr=%08X", winrt::to_hresult().value);
+    }
+    std::erase_if(root.widgetPlates, [&](auto& existing) {
+        bool keep = std::any_of(found.begin(), found.end(), [&](auto const& item) {
+            return item.hitElement == existing.hitElement && item.surfaceElement == existing.surfaceElement &&
+                   item.companionBg == existing.companionBg && item.kind == existing.kind;
+        });
+        if (!keep) RestoreWidgetPlate(existing);
+        return !keep;
+    });
+    for (auto const& item : found) {
+        auto it = std::find_if(root.widgetPlates.begin(), root.widgetPlates.end(), [&](auto const& existing) {
+            return existing.hitElement == item.hitElement && existing.surfaceElement == item.surfaceElement;
+        });
+        if (it == root.widgetPlates.end()) {
+            Root::WidgetPlate next;
+            next.identity = CanonicalIdentity(item.hitElement);
+            next.kind = item.kind;
+            next.hitElement = item.hitElement;
+            next.surfaceElement = item.surfaceElement;
+            next.companionBg = item.companionBg;
+            next.inTray = item.inTray;
+            if (item.kind != Root::WidgetPlate::Kind::TrayAgenda &&
+                item.kind != Root::WidgetPlate::Kind::GenericCard) {
+                next.states = std::make_shared<ButtonStateObserver>();
+                next.states->Attach(item.hitElement, next.identity);
+            }
+            next.guard = std::make_shared<WidgetSurfaceGuard>();
+            next.guard->Attach(next.identity, item.kind, item.hitElement, item.surfaceElement, item.companionBg);
+            root.widgetPlates.push_back(std::move(next));
+        } else {
+            it->inTray = it->inTray || item.inTray;
+            if (it->states && it->states->groups.empty() &&
+                item.kind != Root::WidgetPlate::Kind::TrayAgenda &&
+                item.kind != Root::WidgetPlate::Kind::GenericCard)
+                it->states->Attach(item.hitElement, it->identity);
+            if (it->guard && it->guard->IsOpacityMode() && it->companionBg)
+                it->guard->companionVisible = it->companionBg.Visibility() == Visibility::Visible;
+        }
+    }
+    SyncWidgetSuppression(root);
 }
 
 void RestoreStatePlates(Root& root) {
     for (auto& state : root.statePlates) RestoreStatePlate(state);
     root.statePlates.clear();
+    RestoreWidgetPlates(root);
     root.hover = {};
 }
 
@@ -12734,6 +14132,9 @@ using ButtonGlassSources = std::vector<std::pair<Controls::Border,uintptr_t>>;
 bool CommitButtonGlass(Root& root, ButtonGlassSources const& accepted={}) {
     bool complete=true;
     bool highContrast=HighContrastActive();
+    bool elevation=g_buttonElevation && !highContrast;
+    bool liquidOwned=LiquidButtonsActive(root);
+    bool hoverOwned=TravellingHighlightActive(root);
     for(auto& state:root.statePlates) {
         if(!state.element || state.blocked) continue;
         try {
@@ -12745,14 +14146,21 @@ bool CommitButtonGlass(Root& root, ButtonGlassSources const& accepted={}) {
             if(!glass && state.clip) {
                 PrepareStatePlate(root,state,ButtonPlateLook(root.measurements.plateInsets(),false));
             } else if(glass!=state.fillHidden) {
-                ApplyPlateAppearance(root,state,glass,highContrast,g_buttonElevation && !highContrast);
+                ApplyPlateAppearance(root,state,glass,highContrast,elevation);
                 Wh_Log(L"[UWHOVER] cover owner=%p tray=%d glass=%d",reinterpret_cast<void*>(state.buttonOwner),state.trayHighlight,glass);
+            } else if(state.rim) {
+                auto observer=elevation ? PlateObserver(root,state) : nullptr;
+                auto states=observer ? observer->Read() : ButtonStates{};
+                float targetOpacity=(!glass && !liquidOwned &&
+                    (hoverOwned ? (states.active || states.attention) : ElevationShown(states))) ? 1.f : 0.f;
+                if(state.rim.Opacity()!=targetOpacity) state.rim.Opacity(targetOpacity);
             }
         } catch (...) {
             complete=false;
             Wh_Log(L"[UWITEM] button appearance commit failed hr=%08X",winrt::to_hresult().value);
         }
     }
+    SyncWidgetSuppression(root);
     return complete;
 }
 
@@ -12888,7 +14296,8 @@ bool HighContrastActive() {
 void PrepareGlass(Root& root) {
     auto& dock=root.dock;
     bool native = g_theme == DockTheme::Native;
-    if ((native && g_dockBorder.width <= 0) || dock.materialBlocked || HighContrastActive()) {
+    if ((native && g_dockBorder.width <= 0) || dock.materialBlocked || HighContrastActive() ||
+        (g_theme == DockTheme::Liquid && !g_liquidShaders.Ready())) {
         RestoreGlass(root);
         return;
     }
@@ -12998,15 +14407,21 @@ void ArmLiquidTimer() {
 
 constexpr unsigned kMaxLiquidRetries = 6;
 
+// Count failed attempts, including the initial one. Each scheduled retry
+// gets to run, even the last one. A successful present resets the count.
+bool LiquidRetriesExhausted(OwnedDock const& dock) {
+    return dock.liquidFailures > kMaxLiquidRetries;
+}
+
 void ScheduleLiquidRetry(OwnedDock& dock, HRESULT error) {
-    unsigned attempt = dock.liquidFailures++;
-    if (attempt >= kMaxLiquidRetries) {
+    ++dock.liquidFailures;
+    if (LiquidRetriesExhausted(dock)) {
         dock.liquidRetryAt = 0;
         Wh_Log(L"[UWLIQUID] transparent fallback hr=%08X; pausing retries after %u failures",
                error, dock.liquidFailures);
         return;
     }
-    DWORD delay = LiquidRetryDelay(attempt);
+    DWORD delay = LiquidRetryDelay(dock.liquidFailures - 1);
     dock.liquidRetryAt = GetTickCount64() + delay;
     ArmLiquidTimer();
     Wh_Log(L"[UWLIQUID] transparent fallback hr=%08X; retry in %lu ms",
@@ -13789,10 +15204,10 @@ std::optional<PlateRects> DockSpaceRects(Root const& root, Controls::Border cons
         {float(yScale/xScale),float(clipRadius.x*xScale*scale),float(clipRadius.y*yScale*scale)}};
 }
 
-void TrackPlateLens(Root const& root, uint32_t index, Root::Source const& source, Controls::Border const& plate,
-                    CompositionRoundedRectangleGeometry const& clipGeometry, Visual const& anchorVisual) {
-    auto button = source.element.get();
-    if (!root.dock.liquid || !anchorVisual || !button) return;
+void TrackPlateLens(Root const& root, uint32_t index, FrameworkElement const& button, Visual const& buttonVisual,
+                    Controls::Border const& plate, CompositionRoundedRectangleGeometry const& clipGeometry,
+                    Visual const& anchorVisual) {
+    if (!root.dock.liquid || !anchorVisual || !button || !buttonVisual) return;
     auto offset = clipGeometry ? clipGeometry.Offset() : float2{0, 0};
     auto extent = clipGeometry ? clipGeometry.Size() : float2{float(plate.ActualWidth()), float(plate.ActualHeight())};
     auto local = plate.TransformToVisual(button);
@@ -13800,8 +15215,27 @@ void TrackPlateLens(Root const& root, uint32_t index, Root::Source const& source
     auto nativeRight = local.TransformPoint({float(plate.ActualWidth()),float(plate.ActualHeight())});
     auto clipLeft = local.TransformPoint({offset.x,offset.y});
     auto clipRight = local.TransformPoint({offset.x+extent.x,offset.y+extent.y});
-    root.dock.liquid->TrackLens(index,source.visual,anchorVisual,plate,root.metrics,
+    root.dock.liquid->TrackLens(index,buttonVisual,anchorVisual,plate,root.metrics,
         (nativeLeft.X+nativeRight.X)/2,(clipLeft.X+clipRight.X)/2);
+}
+
+void TrackPlateLens(Root const& root, uint32_t index, Root::Source const& source, Controls::Border const& plate,
+                    CompositionRoundedRectangleGeometry const& clipGeometry, Visual const& anchorVisual) {
+    TrackPlateLens(root, index, source.element.get(), source.visual, plate, clipGeometry, anchorVisual);
+}
+
+bool TrackSystemButtonLens(Root const& root, uint32_t index, Root::StatePlate const& state,
+                           Visual const& anchorVisual) {
+    if (!state.systemButton || !state.templateValues || !state.templateValues->control ||
+        !root.dock.liquid || !anchorVisual || !root.buttonsTranslation.element)
+        return false;
+    auto control = state.templateValues->control;
+    if (Media::VisualTreeHelper::GetParent(control) != root.buttonsTranslation.element ||
+        winrt::get_class_name(control) != L"Taskbar.ExperienceToggleButton")
+        return false;
+    TrackPlateLens(root, index, control, Hosting::ElementCompositionPreview::GetElementVisual(control),
+                   state.element, state.clipGeometry, anchorVisual);
+    return true;
 }
 
 // One button's clipped plate as a lens, tracked under its button. The mod packs no such lens since 0.4.13; the
@@ -13823,21 +15257,89 @@ bool AppendPlateLens(Root const& root, LiquidRenderer::LensConstants& lens, doub
     return true;
 }
 
+float4 ButtonLensTint(bool dark, bool attention, bool active) {
+    if (attention)
+        return {kButtonAttentionTint.R / 255.0f, kButtonAttentionTint.G / 255.0f,
+                kButtonAttentionTint.B / 255.0f, 2.05f};
+    if (active)
+        return {1.0f, 1.0f, 1.0f, dark ? 0.80f : 1.15f};
+    return {kButtonAttentionTint.R / 255.0f, kButtonAttentionTint.G / 255.0f,
+            kButtonAttentionTint.B / 255.0f, 0.0f};
+}
+
+std::optional<PlateRects> WidgetDockRects(Root const& root, Root::WidgetPlate const& widget, double scale) {
+    auto element = widget.surfaceElement;
+    if (!element || !root.dock.background || element.Visibility() != Visibility::Visible) return std::nullopt;
+    double rawWidth = element.ActualWidth(), rawHeight = element.ActualHeight();
+    if (rawWidth <= 2 || rawHeight <= 2) return std::nullopt;
+    auto transform = element.TransformToVisual(root.dock.background);
+    auto topLeft = transform.TransformPoint({0, 0});
+    auto bottomRight = transform.TransformPoint({float(rawWidth), float(rawHeight)});
+    if (widget.kind == Root::WidgetPlate::Kind::TrayAgenda && widget.inTray && root.measurementsReady) {
+        auto band = root.measurements.trayPlateInsets();
+        double bandTop = band.top;
+        double bandBottom = root.measurements.dockHeight - band.bottom;
+        if (bandBottom - bandTop >= 26.0) {
+            topLeft.Y = std::max(topLeft.Y, float(bandTop));
+            bottomRight.Y = std::min(bottomRight.Y, float(bandBottom));
+        }
+    }
+    double width = bottomRight.X - topLeft.X;
+    double height = bottomRight.Y - topLeft.Y;
+    if (!std::isfinite(topLeft.X) || !std::isfinite(topLeft.Y) || width <= 2 || height <= 2) return std::nullopt;
+    CornerRadius corners{4, 4, 4, 4};
+    if (auto border = element.try_as<Controls::Border>()) corners = border.CornerRadius();
+    else if (auto control = widget.hitElement.try_as<Controls::Control>()) corners = control.CornerRadius();
+    if (widget.kind == Root::WidgetPlate::Kind::MediaButton ||
+        (widget.kind == Root::WidgetPlate::Kind::Generic && height < 32.0)) {
+        double maxR = std::max({corners.TopLeft, corners.TopRight, corners.BottomRight, corners.BottomLeft});
+        if (maxR <= 4.0) {
+            double r = std::min(6.0, std::min(width, height) * 0.5);
+            corners = {r, r, r, r};
+        }
+    } else {
+        double dockCorner = widget.inTray ? g_trayHighlightRadius : g_buttonCornerRadius;
+        double maxR = std::max({corners.TopLeft, corners.TopRight, corners.BottomRight, corners.BottomLeft});
+        if (maxR < dockCorner) corners = {dockCorner, dockCorner, dockCorner, dockCorner};
+    }
+    double clipR = ButtonClipRadius(width, height, corners.TopLeft);
+    auto clampCorner = [&](double r) { return float(ButtonClipRadius(width, height, r) * scale); };
+    float4 rect{float((topLeft.X + width * 0.5) * scale), float((topLeft.Y + height * 0.5) * scale),
+                float(width * scale * 0.5), float(height * scale * 0.5)};
+    return PlateRects{rect, rect,
+                      {clampCorner(corners.TopLeft), clampCorner(corners.TopRight),
+                       clampCorner(corners.BottomRight), clampCorner(corners.BottomLeft)},
+                      {1.0f, float(clipR * scale), float(clipR * scale)}};
+}
+
 ButtonGlassSources AppendHoverLens(Root const& root, LiquidRenderer::LensConstants& lens, double scale,
                                    Visual const& anchorVisual) {
     auto const& hover = root.hover;
     if (!g_buttonHighlight || HighContrastActive() || lens.lensCount == kMaxButtonLenses) return {};
     bool dark = root.dock.background.ActualTheme() == ElementTheme::Dark;
-    float4 tint{kButtonAttentionTint.R / 255.0f, kButtonAttentionTint.G / 255.0f, kButtonAttentionTint.B / 255.0f,
-                hover.attention ? 1.f : 0.f};
-    if (!hover.plate) {
+    float4 tint = ButtonLensTint(dark, hover.attention, hover.active);
+    if (!hover.plate && !hover.widget) {
         auto insets = root.measurements.plateInsets();
         float half = float((root.measurements.dockHeight - insets.top - insets.bottom) / 2 * scale);
         if (half <= 0) return {};
         auto index = StoreLens(lens, {-1e4f, -1e4f, 0, 0}, {-1e4f, -1e4f, 0, half}, {0, 0, 0, 0}, {-1.f, 0, 0, 0}, tint, 0.f);
         lens.lensFades[index][2] = dark ? 1.f : 0.f;
         lens.lensFades[index][3] = float(scale);
-        if (root.dock.liquid) root.dock.liquid->TrimLensProbes(index);
+        if (root.dock.liquid) root.dock.liquid->ClearLensProbe(index);
+        return {};
+    }
+    if (hover.widget) {
+        auto it = std::find_if(root.widgetPlates.begin(), root.widgetPlates.end(),
+                               [&](auto const& candidate) { return candidate.surfaceElement == hover.widget; });
+        if (it == root.widgetPlates.end() || !WidgetInsideDock(root, it->surfaceElement)) return {};
+        auto rects = WidgetDockRects(root, *it, scale);
+        if (!rects) return {};
+        auto index = StoreLens(lens, {-1e4f, -1e4f, 0, 0}, rects->clip, rects->radii,
+                               {-1.f, rects->shape.y, rects->shape.z, 0}, tint, 0.f);
+        lens.lensFades[index][1] = hover.live ? 1.f : 0.f;
+        lens.lensFades[index][2] = dark ? 1.f : 0.f;
+        lens.lensFades[index][3] = float(scale);
+        if (root.dock.liquid) root.dock.liquid->ClearLensProbe(index);
         return {};
     }
     auto owned = std::find_if(root.statePlates.begin(), root.statePlates.end(),
@@ -13854,33 +15356,147 @@ ButtonGlassSources AppendHoverLens(Root const& root, LiquidRenderer::LensConstan
     if (!hover.tray) {
         auto source = std::find_if(root.sources.begin(), root.sources.end(),
                                    [&](auto const& value) { return value.identity == hover.owner; });
-        tracked = source != root.sources.end() && root.dock.liquid && anchorVisual && source->element.get();
-        if (tracked) TrackPlateLens(root, index, *source, hover.plate, owned->clipGeometry, anchorVisual);
+        if (source != root.sources.end() && root.dock.liquid && anchorVisual && source->element.get()) {
+            TrackPlateLens(root, index, *source, hover.plate, owned->clipGeometry, anchorVisual);
+            tracked = true;
+        } else {
+            tracked = TrackSystemButtonLens(root, index, *owned, anchorVisual);
+        }
     }
-    if (!tracked && root.dock.liquid) root.dock.liquid->TrimLensProbes(index);
+    if (!tracked && root.dock.liquid) root.dock.liquid->ClearLensProbe(index);
     return hover.live || root.pointerOver ? ButtonGlassSources{{hover.plate, hover.owner}} : ButtonGlassSources{};
+}
+
+void AppendStateLenses(Root const& root, LiquidRenderer::LensConstants& lens, double scale,
+                       Visual const& anchorVisual, ButtonGlassSources& accepted) {
+    if (!g_buttonHighlight || HighContrastActive()) return;
+    bool dark = root.dock.background.ActualTheme() == ElementTheme::Dark;
+    for (auto const& source : root.sources) {
+        if (lens.lensCount >= kMaxButtonLenses) break;
+        if (!source.included || source.life == Root::Source::Life::Retired || !source.plate) continue;
+        auto states = source.states ? source.states->Read() : ButtonStates{};
+        bool attention = states.attention || source.requestingAttention;
+        bool active = states.active;
+        if (!attention && !active) continue;
+        auto owned = std::find_if(root.statePlates.begin(), root.statePlates.end(),
+                                  [&](auto const& candidate) { return candidate.element == source.plate; });
+        if (owned == root.statePlates.end() || owned->blocked) continue;
+        if (owned->layoutOwned && !ButtonLensFits(source.plate.ActualWidth(), owned->appliedHeight)) continue;
+        auto rects = DockSpaceRects(root, source.plate, owned->clipGeometry, scale);
+        if (!rects) continue;
+        double opacity = std::clamp(source.plate.Opacity() * double(source.visual ? source.visual.Opacity() : 1.f), 0.0, 1.0);
+        auto index = StoreLens(lens, rects->native, rects->clip, rects->radii,
+                               {rects->shape.x, rects->shape.y, rects->shape.z, 0},
+                               ButtonLensTint(dark, attention, active), float(1.0 - opacity));
+        lens.lensFades[index][2] = dark ? 1.f : 0.f;
+        lens.lensFades[index][3] = float(scale);
+        if (root.dock.liquid && anchorVisual && source.element.get())
+            TrackPlateLens(root, index, source, source.plate, owned->clipGeometry, anchorVisual);
+        else if (root.dock.liquid)
+            root.dock.liquid->ClearLensProbe(index);
+        accepted.emplace_back(source.plate, source.identity);
+    }
+    for (auto const& plate : root.statePlates) {
+        if (lens.lensCount >= kMaxButtonLenses) break;
+        bool isSystem = plate.systemButton && plate.element && plate.element.Name() == L"BackgroundElement";
+        if ((!plate.trayHighlight && !isSystem) || !plate.element || plate.blocked || !plate.trayStates) continue;
+        if (plate.element.Visibility() != Visibility::Visible) continue;
+        auto states = plate.trayStates->Read();
+        if (!states.active && !states.attention) continue;
+        if (isSystem && plate.layoutOwned && !ButtonLensFits(plate.element.ActualWidth(), plate.appliedHeight)) continue;
+        auto rects = DockSpaceRects(root, plate.element, plate.clipGeometry, scale);
+        if (!rects) continue;
+        double opacity = std::clamp(plate.element.Opacity(), 0.0, 1.0);
+        auto index = StoreLens(lens, rects->native, rects->clip, rects->radii,
+                               {rects->shape.x, rects->shape.y, rects->shape.z, 0},
+                               ButtonLensTint(dark, states.attention, states.active), float(1.0 - opacity));
+        lens.lensFades[index][2] = dark ? 1.f : 0.f;
+        lens.lensFades[index][3] = float(scale);
+        if (!TrackSystemButtonLens(root, index, plate, anchorVisual) && root.dock.liquid)
+            root.dock.liquid->ClearLensProbe(index);
+        accepted.emplace_back(plate.element, plate.buttonOwner);
+    }
+    for (auto const& widget : root.widgetPlates) {
+        if (lens.lensCount >= kMaxButtonLenses) break;
+        if (!widget.guard || !WidgetInsideDock(root, widget.surfaceElement)) continue;
+        bool staticLens = false;
+        if (widget.kind == Root::WidgetPlate::Kind::MediaCard) {
+            bool cardHovered = widget.states && widget.states->Read().hovered;
+            staticLens = widget.guard->companionVisible || (cardHovered && !root.pointerOver);
+        } else if (widget.kind == Root::WidgetPlate::Kind::TrayAgenda ||
+                   widget.kind == Root::WidgetPlate::Kind::Generic ||
+                   widget.kind == Root::WidgetPlate::Kind::GenericCard) {
+            bool vsmActive = widget.states && widget.states->Read().active;
+            staticLens = widget.guard->wantsSurface || vsmActive;
+        }
+        if (!staticLens) continue;
+        auto rects = WidgetDockRects(root, widget, scale);
+        if (!rects) continue;
+        auto index = StoreLens(lens, rects->native, rects->clip, rects->radii,
+                               {rects->shape.x, rects->shape.y, rects->shape.z, 0},
+                               ButtonLensTint(dark, false, true), 0.f);
+        lens.lensFades[index][2] = dark ? 1.f : 0.f;
+        lens.lensFades[index][3] = float(scale);
+        if (root.dock.liquid) root.dock.liquid->ClearLensProbe(index);
+    }
 }
 
 bool UpdateHover(Root& root) {
     Root::Hover next = root.hover;
     next.live = false;
     bool found = false;
+    std::optional<Root::Hover> sameAsCurrent;
+    auto consider = [&](Root::Hover const& candidate) -> bool {
+        bool same = candidate.plate == root.hover.plate && candidate.widget == root.hover.widget &&
+                    candidate.owner == root.hover.owner;
+        if (!same) {
+            next = candidate;
+            found = true;
+            return true;
+        }
+        if (!sameAsCurrent) sameAsCurrent = candidate;
+        return false;
+    };
     bool pointerPresent = root.pointerOver || !root.hoverPointer;
-    if (pointerPresent) for (auto const& source : root.sources) {
-        if (!source.included || source.life == Root::Source::Life::Retired || !source.plate || !source.states) continue;
-        auto states = source.states->Read();
-        if (!states.hovered) continue;
-        next = {source.plate, source.identity, false, states.attention, states.pressed, true};
-        found = true;
-        break;
-    }
-    if (pointerPresent && !found) for (auto const& plate : root.statePlates) {
-        if (!plate.trayHighlight || !plate.element || plate.blocked || !plate.trayStates) continue;
-        auto states = plate.trayStates->Read();
-        if (!states.hovered) continue;
-        next = {plate.element, plate.buttonOwner, true, false, states.pressed, true};
-        found = true;
-        break;
+    if (pointerPresent) {
+        for (auto const& source : root.sources) {
+            if (!source.included || source.life == Root::Source::Life::Retired || !source.plate || !source.states) continue;
+            auto states = source.states->Read();
+            if (!states.hovered) continue;
+            if (consider({source.plate, nullptr, source.identity, false, states.attention, states.active, states.pressed, true}))
+                break;
+        }
+        if (!found) for (auto const& plate : root.statePlates) {
+            bool isSystem = plate.systemButton && plate.element && plate.element.Name() == L"BackgroundElement";
+            if ((!plate.trayHighlight && !isSystem) || !plate.element || plate.blocked || !plate.trayStates) continue;
+            if (plate.element.Visibility() != Visibility::Visible) continue;
+            auto states = plate.trayStates->Read();
+            if (!states.hovered) continue;
+            if (consider({plate.element, nullptr, plate.buttonOwner, plate.trayHighlight, states.attention, states.active, states.pressed, true}))
+                break;
+        }
+        auto scanWidgets = [&](bool buttonsOnly) {
+            for (auto const& widget : root.widgetPlates) {
+                bool isButton = widget.kind == Root::WidgetPlate::Kind::MediaButton ||
+                                widget.kind == Root::WidgetPlate::Kind::Generic;
+                if (isButton != buttonsOnly) continue;
+                if (!widget.guard || !WidgetInsideDock(root, widget.surfaceElement)) continue;
+                ButtonStates vsm = widget.states ? widget.states->Read() : ButtonStates{};
+                bool hovered = vsm.hovered || widget.guard->hovered;
+                bool pressed = vsm.pressed || widget.guard->pressed;
+                if (!hovered) continue;
+                bool active = vsm.active || widget.guard->wantsSurface || widget.guard->companionVisible;
+                if (consider({nullptr, widget.surfaceElement, widget.identity, widget.inTray, false, active, pressed, true}))
+                    return true;
+            }
+            return false;
+        };
+        if (!found) scanWidgets(true);
+        if (!found) scanWidgets(false);
+        if (!found && sameAsCurrent) {
+            next = *sameAsCurrent;
+            found = true;
+        }
     }
     if (!found && next.plate) {
         auto plate = std::find_if(root.statePlates.begin(), root.statePlates.end(),
@@ -13888,12 +15504,25 @@ bool UpdateHover(Root& root) {
         if (plate == root.statePlates.end()) next = {};
         else {
             auto observer = PlateObserver(root, *plate);
+            auto states = observer ? observer->Read() : ButtonStates{};
             next.pressed = false;
-            next.attention = observer && observer->Read().attention;
+            next.attention = states.attention;
+            next.active = states.active;
+        }
+    } else if (!found && next.widget) {
+        auto widget = std::find_if(root.widgetPlates.begin(), root.widgetPlates.end(),
+                                   [&](auto const& candidate) { return candidate.surfaceElement == next.widget; });
+        if (widget == root.widgetPlates.end() || !WidgetInsideDock(root, widget->surfaceElement)) next = {};
+        else {
+            next.pressed = false;
+            next.attention = false;
+            next.active = (widget->states && widget->states->Read().active) ||
+                          (widget->guard && (widget->guard->wantsSurface || widget->guard->companionVisible));
         }
     }
-    bool changed = next.plate != root.hover.plate || next.live != root.hover.live ||
-                   next.pressed != root.hover.pressed || next.attention != root.hover.attention;
+    bool changed = next.plate != root.hover.plate || next.widget != root.hover.widget ||
+                   next.live != root.hover.live || next.pressed != root.hover.pressed ||
+                   next.attention != root.hover.attention || next.active != root.hover.active;
     root.hover = next;
     if (changed) {
         std::wstring states;
@@ -13904,8 +15533,9 @@ bool UpdateHover(Root& root) {
                 auto state = group.element.CurrentState();
                 states += std::wstring(group.element.Name()) + L"=" + std::wstring(state ? state.Name() : L"-") + L" ";
             }
-        Wh_Log(L"[UWHOVER] owner=%p tray=%d live=%d pressed=%d pointer=%d states: %ls", reinterpret_cast<void*>(next.owner),
-               next.tray, next.live, next.pressed, root.pointerOver, states.c_str());
+        Wh_Log(L"[UWHOVER] owner=%p tray=%d widget=%d live=%d pressed=%d pointer=%d states: %ls",
+               reinterpret_cast<void*>(next.owner), next.tray, bool(next.widget), next.live, next.pressed,
+               root.pointerOver, states.c_str());
     }
     return changed;
 }
@@ -13922,12 +15552,24 @@ void UpdateHoverPlate(Root& root) {
     };
     bool travelling = (g_theme == DockTheme::Glass || g_theme == DockTheme::Frosted) && g_buttonHighlight &&
                       dock.glassLayer && !HighContrastActive();
-    if (!travelling || !hover.plate) { drop(); return; }
+    if (!travelling || (!hover.plate && !hover.widget)) { drop(); return; }
     try {
-        auto owned = std::find_if(root.statePlates.begin(), root.statePlates.end(),
-                                  [&](auto const& candidate) { return candidate.element == hover.plate; });
-        auto rects = owned == root.statePlates.end() || owned->blocked
-                         ? std::nullopt : DockSpaceRects(root, hover.plate, owned->clipGeometry, 1);
+        std::optional<PlateRects> rects;
+        double cornerRadius = 4.0;
+        if (hover.widget) {
+            auto widget = std::find_if(root.widgetPlates.begin(), root.widgetPlates.end(),
+                                       [&](auto const& candidate) { return candidate.surfaceElement == hover.widget; });
+            if (widget != root.widgetPlates.end() && WidgetInsideDock(root, widget->surfaceElement)) {
+                rects = WidgetDockRects(root, *widget, 1);
+                if (rects) cornerRadius = rects->radii.x;
+            }
+        } else {
+            auto owned = std::find_if(root.statePlates.begin(), root.statePlates.end(),
+                                      [&](auto const& candidate) { return candidate.element == hover.plate; });
+            rects = owned == root.statePlates.end() || owned->blocked
+                        ? std::nullopt : DockSpaceRects(root, hover.plate, owned->clipGeometry, 1);
+            if (rects) cornerRadius = hover.plate.CornerRadius().TopLeft;
+        }
         if (!rects) { drop(); return; }
         auto theme = dock.background.ActualTheme();
         bool dark = theme == ElementTheme::Dark;
@@ -13941,11 +15583,11 @@ void UpdateHoverPlate(Root& root) {
             plate.edges = compositor.CreatePropertySet();
             for (auto name : {L"left", L"right", L"top", L"bottom"}) plate.edges.InsertScalar(name, 0);
             plate.geometry = compositor.CreateRoundedRectangleGeometry();
-            auto offset = compositor.CreateExpressionAnimation(L"Vector2(edges.left + 0.5, edges.top + 0.5)");
+            auto offset = compositor.CreateExpressionAnimation(L"Vector2(edges.left + 0.25, edges.top + 0.25)");
             offset.SetReferenceParameter(L"edges", plate.edges);
             plate.geometry.StartAnimation(L"Offset", offset);
             auto size = compositor.CreateExpressionAnimation(
-                L"Vector2(Max(0, edges.right - edges.left - 1), Max(0, edges.bottom - edges.top - 1))");
+                L"Vector2(Max(0, edges.right - edges.left - 0.5), Max(0, edges.bottom - edges.top - 0.5))");
             size.SetReferenceParameter(L"edges", plate.edges);
             plate.geometry.StartAnimation(L"Size", size);
             plate.fill = compositor.CreateColorBrush(ElevationFill(dark, {.hovered = true}));
@@ -13953,7 +15595,7 @@ void UpdateHoverPlate(Root& root) {
             auto shape = compositor.CreateSpriteShape(plate.geometry);
             shape.FillBrush(plate.fill);
             shape.StrokeBrush(ElevationBorderBrush(compositor, dark));
-            shape.StrokeThickness(1);
+            shape.StrokeThickness(0.5f);
             plate.visual = compositor.CreateShapeVisual();
             plate.visual.RelativeSizeAdjustment({1, 1});
             plate.visual.Shapes().Append(shape);
@@ -13962,7 +15604,7 @@ void UpdateHoverPlate(Root& root) {
         }
         auto const& clip = rects->clip;
         float target[4]{clip.x - clip.z, clip.x + clip.z, clip.y - clip.w, clip.y + clip.w};
-        float r = float(std::max(0.0, ButtonClipRadius(2 * clip.z - 1, 2 * clip.w - 1, hover.plate.CornerRadius().TopLeft) - 0.5));
+        float r = float(std::max(0.0, ButtonClipRadius(2 * clip.z - 0.5, 2 * clip.w - 0.5, cornerRadius) - 0.25));
         plate.geometry.CornerRadius({r, r});
         plate.fill.Color(ElevationFill(dark, {.hovered = true, .pressed = hover.pressed, .attention = hover.attention}));
         BOOL animate = FALSE;  // Natural-motion animations ignore the system preference.
@@ -14015,21 +15657,17 @@ void UpdateHoverPlate(Root& root) {
 
 void PrepareLiquid(Root& root, Measurements const& m) {
     auto& dock = root.dock;
-    if (g_theme != DockTheme::Liquid) {
+    if (g_theme != DockTheme::Liquid || !dock.highlights || !root.taskbar || !root.publishedShift) {
         StopLiquid(root);
         dock.liquidRetryAt = 0;
         dock.liquidFailures = 0;
-        return;
-    }
-    if (!dock.highlights || !root.taskbar || !root.publishedShift) {
-        StopLiquid(root);
         return;
     }
     if (dock.liquidRetryAt && GetTickCount64() < dock.liquidRetryAt) {
         StopLiquid(root);
         return;
     }
-    if (!dock.liquid && dock.liquidFailures >= kMaxLiquidRetries) {
+    if (!dock.liquid && LiquidRetriesExhausted(dock)) {
         RECT currentRect{};
         if (!GetWindowRect(root.taskbar, &currentRect) || EqualRect(&currentRect, &dock.lastLiquidRect)) {
             StopLiquid(root);
@@ -14048,10 +15686,12 @@ void PrepareLiquid(Root& root, Measurements const& m) {
         return;
     }
     try {
-        double scale = root.frame.XamlRoot().RasterizationScale();
         RECT taskbarRect{};
         if (!GetWindowRect(root.taskbar, &taskbarRect))
             throw winrt::hresult_error(HRESULT_FROM_WIN32(GetLastError()));
+        // The breaker must also remember the bounds of a failed first initialization.
+        dock.lastLiquidRect = taskbarRect;
+        double scale = root.frame.XamlRoot().RasterizationScale();
         UINT pixelWidth = static_cast<UINT>(std::lround(
             dock.background.ActualWidth() * scale));
         UINT pixelHeight = static_cast<UINT>(std::lround(
@@ -14090,12 +15730,12 @@ void PrepareLiquid(Root& root, Measurements const& m) {
         ResolveBodyTintTheme(dockOptics, root.dock.background.ActualTheme() == ElementTheme::Dark);
         auto lens = DockLens(dockLeft, m.insets.top, dockWidth, dockHeight, EffectiveDockRadius(dockWidth, dockHeight),
                              m.outline, g_dockBorder, dockOptics, scale);
-        auto accepted = AppendHoverLens(root, lens, scale,
-                                        Hosting::ElementCompositionPreview::GetElementVisual(anchorElement));
+        auto anchorVisual = Hosting::ElementCompositionPreview::GetElementVisual(anchorElement);
+        auto accepted = AppendHoverLens(root, lens, scale, anchorVisual);
+        AppendStateLenses(root, lens, scale, anchorVisual, accepted);
         root.pointerOverCommitted = root.pointerOver;
         dock.liquid->TrimLensProbes(lens.lensCount);
         dock.liquid->SetHighlightTuning(g_highlightTuning);
-        dock.lastLiquidRect = taskbarRect;
         if (!dock.liquid->UpdateGeometry(
                 taskbarRect, pixelWidth, pixelHeight, lens, float(scale)))
             throw winrt::hresult_error(E_FAIL, L"Liquid renderer unavailable");
@@ -14174,7 +15814,7 @@ bool PrepareDock(OwnedDock& dock, FrameworkElement background,
     return true;
 }
 
-// Separate's outline is a path morphed between its traces at two hull positions, u0 = -host and
+// A shaped outline is a path morphed between its traces at two hull positions, u0 = -host and
 // u1 = 2 * host, which bracket every reachable hull left edge. Every traced point is affine in that
 // edge, so the linear morph is exact, and the controller's Progress is bound to the hull's Offset.X,
 // so both bars move in the hull's compositor frame. The compositor samples Progress on a 1 ms time
@@ -14187,7 +15827,6 @@ bool FollowOutline(OwnedDock& dock, CompositionPropertySet const& metrics, Measu
                             static_cast<float>(m.insets.top + m.visibleDockHeight()),
                             static_cast<float>(m.center), static_cast<float>(m.host)};
     if (key == dock.morph) return false;
-    dock.morph = key;
     float from = -key.host, span = 3 * key.host;
     auto hullAt = [&](float left) { return DockHull{left, key.top, 2 * key.center - left, key.bottom}; };
     auto compositor = path.Compositor();
@@ -14196,17 +15835,29 @@ bool FollowOutline(OwnedDock& dock, CompositionPropertySet const& metrics, Measu
     morph.InsertKeyFrame(0, OutlinePath(key.outline, hullAt(from)), linear);
     morph.InsertKeyFrame(1, OutlinePath(key.outline, hullAt(from + span)), linear);
     morph.Duration(std::chrono::hours(1));
-    metrics.InsertScalar(L"morphFrom", from);
-    metrics.InsertScalar(L"morphSpan", span);
-    path.StartAnimation(L"Path", morph);
+    // A clock tick can change the tray width. Starting a fresh timeline before
+    // binding Progress exposes the full-width first keyframe for one frame.
+    // Keep the controller tracking the hull as the path keyframes change.
     auto controller = path.TryGetAnimationController(L"Path");
-    if (!controller) throw winrt::hresult_error(E_FAIL, L"Outline morph controller unavailable");
-    controller.Pause();
-    auto progress = compositor.CreateExpressionAnimation(
-        L"(dock.Offset.X - geometry.morphFrom) / geometry.morphSpan");
-    progress.SetReferenceParameter(L"dock", dock.geometry);
-    progress.SetReferenceParameter(L"geometry", metrics);
-    controller.StartAnimation(L"Progress", progress);
+    if (!controller || key.host != dock.morph.host) {
+        metrics.InsertScalar(L"morphFrom", from);
+        metrics.InsertScalar(L"morphSpan", span);
+    }
+    if (!controller) {
+        controller = compositor.CreateAnimationController();
+        controller.Pause();
+        float left{};
+        if (metrics.TryGetScalar(L"lead", left) != CompositionGetValueStatus::Succeeded)
+            left = dock.geometry.Offset().x;
+        controller.Progress(std::clamp((left - from) / span, 0.f, 1.f));
+        auto progress = compositor.CreateExpressionAnimation(
+            L"(dock.Offset.X - geometry.morphFrom) / geometry.morphSpan");
+        progress.SetReferenceParameter(L"dock", dock.geometry);
+        progress.SetReferenceParameter(L"geometry", metrics);
+        controller.StartAnimation(L"Progress", progress);
+    }
+    path.StartAnimation(L"Path", morph, controller);
+    dock.morph = std::move(key);
     return true;
 }
 
@@ -14469,6 +16120,7 @@ std::wstring MeasureDockIcons(DockContent& content, FrameworkElement const& star
                               FrameworkElement const& tray, FrameworkElement const& background, Measurements const& m) {
     auto laidOut = [&](FrameworkElement const& carrier) {
         auto parent = Media::VisualTreeHelper::GetParent(carrier).as<UIElement>();
+        if (!parent) throw winrt::hresult_error(E_PENDING);
         return parent.TransformToVisual(background).TransformPoint({0, 0}).Y + carrier.ActualOffset().y;
     };
     std::array<double, 3> buttonAt{}, trayAt{}, lastButtonAt{}, firstTrayAt{};
@@ -14482,14 +16134,16 @@ std::wstring MeasureDockIcons(DockContent& content, FrameworkElement const& star
             auto slot = Controls::Primitives::LayoutInformation::GetLayoutSlot(child);
             if (EligibleSlot(slot.X, slot.Width, repeater.ActualWidth()) && slot.X > lastSlot) lastButton = child, lastSlot = slot.X;
         }
-        auto left = [&](FrameworkElement const& element) { return element.TransformToVisual(repeater).TransformPoint({0, 0}).X; };
-        if (auto box = ContentBox(start, repeater)) {
+        const auto startBox = ContentBox(start, repeater, /*useLayout=*/true);
+        const double startX = start.ActualOffset().x;
+        if (auto box = startBox) {
             buttonAt = {laidOut(repeater) + box->Y, box->Height, box->Width};
-            content.buttonIcon = PlaceIcon(m, m.insets, kDockPadding + box->X - left(start), buttonAt[0], buttonAt[1]);
+            content.buttonIcon = PlaceIcon(m, m.insets, kDockPadding + box->X - startX, buttonAt[0], buttonAt[1]);
         }
-        if (auto box = ContentBox(lastButton, repeater)) {
+        if (auto box = lastButton == start ? startBox : ContentBox(lastButton, repeater)) {
             lastButtonAt = {laidOut(repeater) + box->Y, box->Height, box->Width};
-            double right = left(lastButton) + lastButton.ActualWidth();
+            double left = lastButton == start ? startX : lastButton.TransformToVisual(repeater).TransformPoint({0, 0}).X;
+            double right = left + lastButton.ActualWidth();
             content.lastButtonIcon = PlaceIcon(m, m.insets, kDockPadding + right - box->X - box->Width, lastButtonAt[0],
                                                lastButtonAt[1]);
         }
@@ -14649,6 +16303,7 @@ void Refresh(Root& root) {
     PrepareGlass(root);
     UpdateFollower(root, repeater, m);
     PrepareStatePlates(root, repeater, tray, m);
+    PrepareWidgetPlates(root, grid, tray);
     UpdateHover(root);
     if (g_theme != DockTheme::Liquid) UpdateHoverPlate(root);
     PrepareTrayIcons(root, tray);
@@ -14751,7 +16406,7 @@ bool RootLayoutUnchanged(Root& root) {
         }
         if (plate->blocked || !plate->templateValues || !plate->buttonOwner)
             return reject(L"untracked plate "+describe(previous,values));
-        if(plate->trayHighlight) {owners.push_back(plate->buttonOwner);continue;}
+        if(plate->trayHighlight || plate->systemButton) {owners.push_back(plate->buttonOwner);continue;}
         auto source=std::find_if(root.sources.begin(),root.sources.end(),
             [&](auto const& value) { return value.identity==plate->buttonOwner; });
         if (source==root.sources.end() || source->life==Root::Source::Life::Retired) return reject(L"plate owner retired");
@@ -14942,10 +16597,12 @@ void RefreshItemStates() {
         if (std::none_of(root.sources.begin(),root.sources.end(),
                         [](auto const& source) { return source.stateRefreshPending; }) &&
             std::none_of(root.statePlates.begin(),root.statePlates.end(),
-                        [](auto const& plate) { return plate.trayHighlight && plate.stateRefreshPending; })) continue;
+                        [](auto const& plate) { return (plate.trayHighlight || plate.systemButton) && plate.stateRefreshPending; }) &&
+            std::none_of(root.widgetPlates.begin(), root.widgetPlates.end(),
+                        [](auto const& widget) { return widget.stateRefreshPending; })) continue;
         bool changed=false;
         try {
-            auto insets=root.measurements.plateInsets();
+            std::vector<uintptr_t> dirtySources;
             for (auto& source : root.sources) {
                 if (!std::exchange(source.stateRefreshPending,false)) continue;
                 if (source.life==Root::Source::Life::Retired) continue;
@@ -14953,15 +16610,28 @@ void RefreshItemStates() {
                 if (!element) continue;
                 changed=true;
                 ObserveButtonStates(source,element);
-                for (auto& plate : root.statePlates)
-                    if (plate.buttonOwner==source.identity)
-                        PrepareStatePlate(root,plate,ButtonPlateLook(insets,false));
+                dirtySources.push_back(source.identity);
             }
-            auto trayInsets=root.measurements.trayPlateInsets();
-            for(auto& plate:root.statePlates)
-                if(plate.trayHighlight && std::exchange(plate.stateRefreshPending,false))
-                    PrepareStatePlate(root,plate,TrayPlateLook(trayInsets));
+            std::vector<size_t> dirtyPlates;
+            for(size_t i=0;i<root.statePlates.size();++i)
+                if((root.statePlates[i].trayHighlight || root.statePlates[i].systemButton) &&
+                   std::exchange(root.statePlates[i].stateRefreshPending,false)) {
+                    dirtyPlates.push_back(i);
+                    changed=true;
+                }
+            for (auto& widget : root.widgetPlates)
+                if (std::exchange(widget.stateRefreshPending, false)) changed = true;
             bool hoverChanged=UpdateHover(root) || root.pointerOver!=root.pointerOverCommitted;
+            auto insets=root.measurements.plateInsets();
+            for (auto identity : dirtySources)
+                for (auto& plate : root.statePlates)
+                    if (plate.buttonOwner==identity)
+                        PrepareStatePlate(root,plate,ButtonPlateLook(insets,false));
+            auto trayInsets=root.measurements.trayPlateInsets();
+            for (auto i : dirtyPlates) {
+                auto& plate=root.statePlates[i];
+                PrepareStatePlate(root,plate,plate.trayHighlight ? TrayPlateLook(trayInsets) : ButtonPlateLook(insets,false));
+            }
             if (changed || hoverChanged) {
                 if (g_theme==DockTheme::Liquid) PrepareLiquid(root,root.measurements);
                 else UpdateHoverPlate(root);
@@ -14973,7 +16643,260 @@ void RefreshItemStates() {
     }
 }
 
+struct ShaderProgressToast {
+    HWND window{};
+    ATOM windowClass{};
+    ULONGLONG started{};
+    ShaderCompilePhase lastPhase{ShaderCompilePhase::Idle};
+    UINT dpi{96};
+
+    static bool SystemDarkTheme() noexcept {
+        DWORD light{}, size = sizeof(light);
+        if (RegGetValueW(HKEY_CURRENT_USER,
+                L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS)
+            return !light;
+        return true;
+    }
+
+    void Paint(HWND hwnd) noexcept {
+        auto progress = g_shaderProgress.load();
+        bool compiling = progress.phase == ShaderCompilePhase::Compiling;
+        if (!compiling && progress.phase != ShaderCompilePhase::Failed) {
+            ValidateRect(hwnd, nullptr);
+            return;
+        }
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        if (!dc) return;
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        int w = rc.right - rc.left, h = rc.bottom - rc.top;
+        if (w <= 0 || h <= 0) { EndPaint(hwnd, &ps); return; }
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = mem ? CreateCompatibleBitmap(dc, w, h) : nullptr;
+        HGDIOBJ oldBmp = bmp ? SelectObject(mem, bmp) : nullptr;
+        HDC target = oldBmp ? mem : dc;
+
+        bool contrast = HighContrastActive();
+        bool dark = !contrast && SystemDarkTheme();
+        COLORREF bg = contrast ? GetSysColor(COLOR_WINDOW) : (dark ? RGB(30, 30, 34) : RGB(248, 248, 250));
+        COLORREF fg = contrast ? GetSysColor(COLOR_WINDOWTEXT) : (dark ? RGB(245, 245, 247) : RGB(26, 26, 30));
+        COLORREF sub = contrast ? GetSysColor(COLOR_WINDOWTEXT) : (dark ? RGB(168, 168, 176) : RGB(98, 98, 108));
+        COLORREF track = contrast ? GetSysColor(COLOR_BTNSHADOW) : (dark ? RGB(58, 58, 66) : RGB(220, 222, 228));
+        COLORREF accent = contrast ? GetSysColor(COLOR_HIGHLIGHT) : (dark ? RGB(96, 205, 255) : RGB(0, 120, 212));
+
+        HBRUSH bgBrush = CreateSolidBrush(bg);
+        FillRect(target, &rc, bgBrush);
+        DeleteObject(bgBrush);
+
+        auto px = [&](int dip) { return MulDiv(dip, int(dpi), 96); };
+        PCWSTR label = !compiling ? L"Couldn’t compile Liquid glass shaders"
+            : progress.completed == progress.total ? L"Finishing Liquid glass setup…"
+            : L"Compiling Liquid glass shaders…";
+
+        LOGFONTW lf{};
+        lf.lfHeight = -px(12);
+        lf.lfWeight = FW_SEMIBOLD;
+        lf.lfQuality = CLEARTYPE_QUALITY;
+        wcscpy_s(lf.lfFaceName, L"Segoe UI");
+        HFONT font = CreateFontIndirectW(&lf);
+        lf.lfWeight = FW_NORMAL;
+        HFONT stepFont = CreateFontIndirectW(&lf);
+
+        SetBkMode(target, TRANSPARENT);
+        int padX = px(12), topY = px(compiling ? 3 : 10);
+        int stepW = compiling ? px(82) : 0;
+        RECT labelRect{padX, topY, w - padX - stepW, topY + px(20)};
+        HGDIOBJ oldFont = font ? SelectObject(target, font) : nullptr;
+        SetTextColor(target, fg);
+        DrawTextW(target, label, -1, &labelRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (stepFont) SelectObject(target, stepFont);
+        SetTextColor(target, sub);
+        if (compiling) {
+            // FXC provides no progress within a shader. Show elapsed time instead of guessing.
+            auto seconds = (GetTickCount64() - started) / 1000;
+            wchar_t text[32];
+            swprintf_s(text, L"%d/%d   %llu:%02llu",
+                       std::min(progress.completed + 1, int(progress.total)), int(progress.total),
+                       seconds / 60, seconds % 60);
+            RECT stepRect{labelRect.right, topY, w - padX, labelRect.bottom};
+            DrawTextW(target, text, -1, &stepRect, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        } else {
+            OffsetRect(&labelRect, 0, px(19));
+            DrawTextW(target, L"Re-enable the mod to try again.", -1, &labelRect,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+        if (oldFont) SelectObject(target, oldFont);
+        if (font) DeleteObject(font);
+        if (stepFont) DeleteObject(stepFont);
+
+        if (compiling) {
+            int barH = px(4);
+            int barY = h - px(7) - barH;
+            int barL = padX, barR = w - padX;
+            int barW = std::max(barR - barL, 1);
+            int rad = barH;
+            HGDIOBJ oldPen = SelectObject(target, GetStockObject(NULL_PEN));
+            HBRUSH trackBrush = CreateSolidBrush(track);
+            HGDIOBJ oldBrush = SelectObject(target, trackBrush);
+            RoundRect(target, barL, barY, barR + 1, barY + barH + 1, rad, rad);
+
+            if (progress.completed) {
+                int fillW = MulDiv(barW, progress.completed, progress.total);
+                SelectObject(target, GetStockObject(DC_BRUSH));
+                SetDCBrushColor(target, accent);
+                RoundRect(target, barL, barY, barL + fillW + 1, barY + barH + 1, rad, rad);
+            }
+            SelectObject(target, oldBrush);
+            SelectObject(target, oldPen);
+            DeleteObject(trackBrush);
+        }
+
+        if (oldBmp) {
+            BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, oldBmp);
+        }
+        if (bmp) DeleteObject(bmp);
+        if (mem) DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+    }
+
+    void Destroy() noexcept {
+        if (!window) return;
+        KillTimer(window, kShaderToastTimerId);
+        KillTimer(window, kShaderToastDismissTimerId);
+        DestroyWindow(window);
+        window = nullptr;
+        started = 0;
+        lastPhase = ShaderCompilePhase::Idle;
+    }
+
+    void Update() noexcept {
+        auto progress = g_shaderProgress.load();
+        if (!g_explorer || g_stopping ||
+            progress.phase == ShaderCompilePhase::Idle ||
+            progress.phase == ShaderCompilePhase::Ready) {
+            Destroy();
+            return;
+        }
+        // Root discovery order is unrelated to which taskbar is primary.
+        HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+        RECT tb{};
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (!taskbar || !GetWindowRect(taskbar, &tb) ||
+            !GetMonitorInfoW(MonitorFromWindow(taskbar, MONITOR_DEFAULTTONEAREST), &mi)) return;
+        dpi = GetDpiForWindow(taskbar);
+        auto px = [&](int dip) { return MulDiv(dip, int(dpi), 96); };
+        int w = px(300);
+        int h = px(progress.phase == ShaderCompilePhase::Compiling ? 36 : 58);
+        int gap = px(10);
+        int x = tb.left + (tb.right - tb.left - w) / 2;
+        int y = TaskbarAtTop(tb, mi.rcMonitor) ? tb.bottom + gap : tb.top - h - gap;
+        // Use only measured empty space. Keep the edge popup on crowded or auto-hidden bars.
+        if (tb.bottom - tb.top >= h && tb.top >= mi.rcMonitor.top && tb.bottom <= mi.rcMonitor.bottom) {
+            for (auto const& root : g_roots) {
+                if (root.retired || root.taskbar != taskbar || !root.measurementsReady) continue;
+                auto const& m = root.measurements;
+                double scale = (tb.right - tb.left) / m.host;
+                double center = m.center + m.backgroundOrigin;
+                double half = (m.buttonsWidth + m.outline.gap + m.trayWidth) / 2 + kDockPadding + m.outline.reach;
+                int right = tb.left + int(std::ceil((center + half) * scale)) + gap;
+                int left = tb.left + int(std::floor((center - half) * scale)) - gap - w;
+                if (right + w <= tb.right - gap) x = right;
+                else if (left >= tb.left + gap) x = left;
+                else break;
+                y = tb.top + (tb.bottom - tb.top - h) / 2;
+                break;
+            }
+        }
+        x = std::clamp(x, int(mi.rcMonitor.left), std::max(int(mi.rcMonitor.left), int(mi.rcMonitor.right) - w));
+        y = std::clamp(y, int(mi.rcMonitor.top), std::max(int(mi.rcMonitor.top), int(mi.rcMonitor.bottom) - h));
+
+        if (!window) {
+            HINSTANCE instance = GetModuleHandleW(nullptr);
+            if (!windowClass) {
+                WNDCLASSW wc{};
+                wc.lpfnWndProc = Proc;
+                wc.hInstance = instance;
+                wc.lpszClassName = kShaderToastClass;
+                windowClass = RegisterClassW(&wc);
+            }
+            if (!windowClass) return;
+            window = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_LAYERED,
+                kShaderToastClass, L"", WS_POPUP | WS_CLIPCHILDREN,
+                x, y, w, h, taskbar, nullptr, instance, nullptr);
+            if (!window) return;
+            SetLayeredWindowAttributes(window, 0, 244, LWA_ALPHA);
+            DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND;
+            DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+            BOOL dark = !HighContrastActive() && SystemDarkTheme();
+            DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+            COLORREF border = HighContrastActive() ? GetSysColor(COLOR_WINDOWTEXT)
+                                                   : (dark ? RGB(66, 66, 72) : RGB(210, 210, 218));
+            DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border, sizeof(border));
+        } else {
+            RECT current{};
+            RECT desired{x, y, x + w, y + h};
+            if (!GetWindowRect(window, &current) || !EqualRect(&current, &desired))
+                SetWindowPos(window, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+        }
+
+        if (progress.phase == ShaderCompilePhase::Compiling) {
+            KillTimer(window, kShaderToastDismissTimerId);
+            if (lastPhase != ShaderCompilePhase::Compiling) {
+                started = GetTickCount64();
+                SetTimer(window, kShaderToastTimerId, 1000, nullptr);
+            }
+            wchar_t title[96];
+            swprintf_s(title, L"Compiling Liquid glass shader %d of %d",
+                       std::min(progress.completed + 1, int(progress.total)), int(progress.total));
+            SetWindowTextW(window, title);
+        } else if (progress.phase == ShaderCompilePhase::Failed) {
+            SetWindowTextW(window, L"Couldn’t compile Liquid glass shaders. Re-enable the mod to try again.");
+            KillTimer(window, kShaderToastTimerId);
+            if (lastPhase != ShaderCompilePhase::Failed)
+                SetTimer(window, kShaderToastDismissTimerId, 3500, nullptr);
+        }
+        lastPhase = progress.phase;
+        if (!IsWindowVisible(window)) ShowWindow(window, SW_SHOWNOACTIVATE);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+
+    static LRESULT CALLBACK Proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) noexcept;
+} g_shaderToast;
+
+LRESULT CALLBACK ShaderProgressToast::Proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) noexcept {
+    if (message == WM_NCHITTEST) return HTTRANSPARENT;
+    if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_PAINT) {
+        g_shaderToast.Paint(hwnd);
+        return 0;
+    }
+    if (message == WM_NCDESTROY && hwnd == g_shaderToast.window) {
+        // The shell can destroy the owner while shaders are still compiling.
+        g_shaderToast.window = nullptr;
+        g_shaderToast.lastPhase = ShaderCompilePhase::Idle;
+    }
+    if (message == WM_TIMER && wp == kShaderToastTimerId) {
+        g_shaderToast.Update();
+        return 0;
+    }
+    if (message == WM_TIMER && wp == kShaderToastDismissTimerId) {
+        g_shaderToast.Destroy();
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wp, lp);
+}
+
 LRESULT CALLBACK DispatchProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+    if (message == kShaderProgressMessage) {
+        g_shaderToast.Update();
+        return 0;
+    }
     if(message==kRefreshPlateFillsMessage) {
         RefreshQueuedPlateFills();
         return 0;
@@ -15075,6 +16998,7 @@ LRESULT CALLBACK DispatchProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (message == kRestoreMessage) {
+        g_shaderToast.Destroy();
         g_pendingPlateFills.clear();
         g_plateFillMessagePending=false;
         KillTimer(window, kDiscoveryTimerId);
@@ -15111,6 +17035,8 @@ bool EnsureDispatcher() {
         g_dispatch = CreateWindowEx(0, kWindowClass, L"", 0, 0, 0, 0, 0,
                                     HWND_MESSAGE, nullptr,
                                     GetModuleHandle(nullptr), nullptr);
+        if (g_dispatch && g_shaderProgress.load().phase == ShaderCompilePhase::Compiling)
+            PostMessageW(g_dispatch, kShaderProgressMessage, 0, 0);
     }
     if (g_dispatch && !g_panelLocationHook) {
         g_panelLocationHook = SetWinEventHook(
@@ -15343,6 +17269,7 @@ void SetModConfiguration(settingsjson::JsonObject const& local) {
     g_dockEdgeDistance = g_dockStyle.shape != DockShape::Island ? 0 : LocalClamped(local, L"edgeDistance");
     g_buttonElevation = LocalBool(local, L"button.elevation");
     g_buttonHighlight = LocalBool(local, L"button.highlight");
+    g_modOverrideMode = ModOverrideMode(LocalChoice(local, L"button.modOverride"));
     g_highlightTuning = {float(LocalClamped(local, L"highlight.stiffness")), float(LocalClamped(local, L"highlight.damping")),
                          float(LocalClamped(local, L"highlight.jumpWidths")), LocalClamped(local, L"highlight.blobSize") / 100.f};
     bool trayEnabled = LocalBool(local, L"tray.enabled");
@@ -15538,8 +17465,14 @@ void Wh_ModBeforeUninit() {
         Sleep(1);
     }
     RestorePanels(nullptr, !g_explorer);
+    // An in-flight D3DCompile must return before Windhawk unmaps this DLL.
+    g_liquidShaders.Stop();
 }
 
 void Wh_ModUninit() {
+    if (g_shaderToast.windowClass) {
+        UnregisterClassW(kShaderToastClass, GetModuleHandleW(nullptr));
+        g_shaderToast.windowClass = 0;
+    }
     if (g_windowClass) UnregisterClass(kWindowClass, GetModuleHandle(nullptr));
 }
