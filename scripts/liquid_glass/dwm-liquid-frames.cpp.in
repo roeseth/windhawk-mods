@@ -1,0 +1,1671 @@
+// ==WindhawkMod==
+// @id              dwm-liquid-frames
+// @name            DWM Liquid Frames
+// @description     Liquid Aero glass with refractive borders, colorization and diagonal reflections
+// @version         1.0.2
+// @author          Molko
+// @github          https://github.com/roeseth
+// @include         dwm.exe
+// @include         explorer.exe
+// @architecture    x86-64
+// @compilerOptions -ld3d11 -ldxgi -ld3dcompiler -ld2d1 -ldxguid -lole32 -lruntimeobject -lwindowsapp -lwevtapi -luser32 -luxtheme -lwindowscodecs -lcrypt32 -lgdi32 -ladvapi32
+// ==/WindhawkMod==
+
+// ==WindhawkModReadme==
+/*
+# DWM Liquid Frames
+
+Experimental. Changes Windows-drawn captions and borders, not application-drawn
+chrome or client areas. Requires Windhawk's explicit inclusion of dwm.exe. A
+compositor crash can interrupt the entire desktop session. Only the exact
+Windows 11 compositor binaries checked below are supported, not every 26100
+update. HDR, high contrast and unsupported geometry retain the native fill.
+On standard title bars, glass replaces Windows' automatic backdrop. Explicit
+application requests for Mica, Acrylic or tabbed backdrops are left alone.
+Liquid Aero uses a continuous refractive surface with a rounded optical rim.
+A single diagonal reflection spans the virtual desktop. It follows one
+eighth of the window's horizontal movement and stays fixed vertically.
+Separate highlights follow the upper quarter of each side border.
+Glass and lighting follow the window between landscape and portrait displays.
+Windows controls the corner shape and shadow by default.
+Turn on **Custom window shadows** for 6 DIP corners and a faint shadow extending
+farther below and to the right. It tightens when the window loses focus.
+Windows retains its native square and
+small corners, including maximized and snapped windows. `outlineStatus`
+reports the shadow setting and rendering status.
+Restored windows soften their lighting and tint as they lose focus.
+Maximized windows keep the blurred backdrop under a darker tint, with a
+quieter reflection and white Liquid Aero titles without glow. The glass
+stays flat at the screen edges. Snapped windows keep their refractive rim.
+Focus changes ease over 140 ms unless Windows animations are disabled.
+Frame strips are composited through the original Direct2D clip, including
+when an application underneath the title bar repaints only part of its content.
+When a hardware overlay would bypass the glass, the mod asks DWM to compose
+that surface normally. This can increase GPU use while glass overlaps video
+or other accelerated content. It does not disable overlays system-wide.
+
+When enabled, the mod shows shader startup progress above the primary taskbar.
+The first start compiles and saves the shaders in Windhawk storage. Later
+starts reuse them only if they match the shader source and the mod's trusted
+fingerprint. Missing or invalid data triggers a fresh compile. `shaderCache`
+reports whether the shaders were reused, saved or compiled without caching.
+Explorer hosts this click-through popover; allow both `explorer.exe` and
+`dwm.exe` in Windhawk. The popover shows the current shader and elapsed time,
+not an estimated percentage. It closes automatically after success or failure.
+Open a new window after **Shaders ready** to test its caption. Rendering works
+without the popover. No desktop images are read back to the CPU.
+Adjust the glass in Windhawk's **Settings** tab. Saved values take effect
+on the next frame repaint without recompiling shaders. Move the window
+slightly to preview a change if its title bar hasn't repainted yet.
+**Background blur** softens the scenery behind the glass before refraction
+and lighting. The radius scales with DPI up to 400%. Use 7 for a Vista-inspired look or
+0 for the previous clear glass. Blur is confined to each visible frame strip;
+it does not blur the title, controls or application content.
+Set **Glass color** to a `#RRGGBB` value, or `auto` for the native light or
+dark tint. **Glass tint** adjusts its intensity. Set **Frame bevel**,
+**Diagonal reflection** and **Corner and side illumination** to 0 for plain liquid glass.
+These effects stay inside the existing frame without changing resize areas.
+
+**Liquid Aero titles** keeps Windows' DirectWrite layout, font, reading
+direction and ellipsis. It chooses dark text with a soft white backing or
+light text with a dark backing from the native caption and glass tint,
+without sampling desktop pixels. The glow has rounded ends and softens
+when the window is inactive.
+Set **Title glow** to 0 for text alone, or turn **Liquid Aero titles** off
+for native titles. `titleStatus` reports title brush creation.
+
+**Liquid Aero buttons** draws a joined strip of glass buttons with light
+symbols and cyan or amber hover lighting. No theme pack is needed.
+Use 100% width for a joined Vista-style strip. Minimize and Maximize share
+the same width, with a wider Close button and a narrow strip of glass at
+the edge. The clickable areas follow the dividers. Close still reaches
+the edge, and the button group takes no extra space from the title.
+Button faces, glow and symbols are drawn at the actual button pixel size.
+Windows still handles clipping, animation and input. On a new monitor scale,
+native buttons may briefly appear while the new size is prepared. Unrecognized
+themes and sizes beyond the atlas budget keep native buttons. Turn the setting
+off for Windows buttons with Liquid Aero glass. `chromeStatus` reports progress.
+Windhawk local storage `frameStatus` records overall progress. `captionStatus`
+and `borderStatus` show the furthest draw attempt for each surface, including
+the fallback reason and any failing HRESULT. They reset at shader startup.
+`overlayStatus` reports whether DWM encountered an overlay behind a glass
+frame since startup. `overlayRecovery` records bitmask flags for overlay composition fallbacks:
+scaled frames (1), extra strips on a crowded desktop (2), remembered small
+frames (4), and pruned-subtree frames outside the dirty region (8). Neither
+diagnostic identifies individual windows.
+If GPU initialization or drawing fails, glass stays off until the mod is
+reloaded. This prevents repeated GPU setup from stalling the desktop.
+
+Based on the legacy render path and projections documented by OpenGlass (GPL-3.0):
+https://github.com/ALTaleX531/OpenGlass/tree/e1072deb16a00a47003cd06b80c4c9d7577e93ff/OpenGlass/Architecture/Legacy
+*/
+// ==/WindhawkModReadme==
+
+// ==WindhawkModSettings==
+/*
+- liquidTitles: true
+  $name: Liquid Aero titles
+  $description: Adapt title contrast to the caption and glass tint. Turn off for native Windows titles.
+- titleGlow: 100
+  $name: Title glow (%)
+  $description: Strength of the soft backing behind titles (0–100). Inactive windows use a softer glow.
+- titleScale: 100
+  $name: Title size (%)
+  $description: Relative to the Windows caption font at the current display scale (85–115).
+- liquidButtons: true
+  $name: Liquid Aero buttons
+  $description: Draw glossy caption buttons with Windows hit targets. Turn off to restore native buttons.
+- buttonWidth: 100
+  $name: Button face width (%)
+  $description: Use 100 for a Vista-style strip with one shared divider matching the border. Lower values separate the buttons (60–100).
+- buttonHeight: 42
+  $name: Button height (%)
+  $description: Height including the glow, as a percentage of the shared button width (42–70). Limited by caption height.
+- buttonGlow: 80
+  $name: Hover illumination (%)
+  $description: Cyan or warm light around hovered and pressed buttons (0–100).
+- windowShadows: false
+  $name: Custom window shadows
+  $description: Use faint Liquid Aero shadows and 6 DIP corners on restored windows. Turn off for Windows shadows and corners.
+- blurRadius: 7
+  $name: Background blur (radius)
+  $description: Radius in pixels at 100% scaling (0–12). Use 0 for clear glass or 7 for softer glass with crisp edges.
+- refraction: 100
+  $name: Refraction strength (%)
+  $description: How far the backdrop bends at the edges (0–200). Set to 0 for flat glass.
+- thickness: 100
+  $name: Glass thickness (%)
+  $description: Optical depth relative to the normal frame thickness (0–200). Higher values increase displacement without resizing the frame.
+- glassColor: "#409EFE"
+  $name: Glass color
+  $description: "Use #RRGGBB or auto for the native light or dark tint. Invalid colors use auto."
+- tint: 16
+  $name: Glass tint (%)
+  $description: Color intensity across the whole frame (0–100). Set to 0 for untinted glass.
+- rim: 55
+  $name: Rim highlights (%)
+  $description: Brightness of edge reflections (0–100). Set to 0 to remove highlights.
+- aberration: 6
+  $name: Chromatic aberration (%)
+  $description: Color separation along refracted edges (0–100). Set to 0 to remove color fringing.
+- bevel: 65
+  $name: Frame bevel (%)
+  $description: Strength of the dark outline and bright inner edge on native captions and borders (0–100).
+- reflection: 60
+  $name: Diagonal reflection (%)
+  $description: Strength of the diagonal light bands that pass across the glass as the window moves (0–100).
+- corners: 45
+  $name: Corner and side illumination (%)
+  $description: Strength of the soft upper corner highlights and the narrow highlights along both sides (0–100).
+*/
+// ==/WindhawkModSettings==
+
+// Generated by scripts/liquid_glass/export.py --host scripts/liquid_glass/dwm-liquid-frames.cpp.in mods/dwm-liquid-frames.wh.cpp
+#include "frame.h"
+
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cwchar>
+#include <d3d10.h>
+#include <dwrite.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Graphics.DirectX.h>
+#include <winrt/Windows.UI.Composition.h>
+#include <dwmapi.h>
+#include <dxgi1_2.h>
+#include <winevt.h>
+#include <windhawk_utils.h>
+#include <array>
+#include <new>
+#include <bcrypt.h>
+#include <uxtheme.h>
+#include <vssym32.h>
+#include <wincodec.h>
+#include <wincrypt.h>
+
+namespace {
+using winrt::com_ptr;
+using winrt::check_hresult;
+using liquid_glass::LiquidGlassCore;
+using liquid_glass::FrameMaterial;
+using liquid_glass::FrameRotation;
+using liquid_glass::FrameRenderer;
+
+#include "progress.h"
+
+// Layouts below are private. Check both CodeView identities, not the OS build
+// number (which can differ from either component's servicing version).
+constexpr GUID kCorePdb{0xdcf0c9c9, 0xbaef, 0xe1cc, {0x9a, 0xc4, 0x14, 0x0d, 0x68, 0x3d, 0xe8, 0xca}};
+constexpr GUID kUiPdb{0xe551c393, 0x6fa1, 0xb684, {0x38, 0xe3, 0xf4, 0x51, 0x84, 0x9d, 0x82, 0x64}};
+
+bool MatchesImage(HMODULE module, GUID const& expected) {
+    if (!module) return false;
+    auto base = reinterpret_cast<const BYTE*>(module);
+    auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    auto& debug = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DEBUG];
+    auto entries = reinterpret_cast<const IMAGE_DEBUG_DIRECTORY*>(base + debug.VirtualAddress);
+    struct CodeView { DWORD signature; GUID guid; DWORD age; };
+    for (DWORD i = 0; i < debug.Size / sizeof(*entries); ++i) {
+        auto& e = entries[i];
+        if (e.Type != IMAGE_DEBUG_TYPE_CODEVIEW || !e.AddressOfRawData || e.SizeOfData < sizeof(CodeView)) continue;
+        CodeView record;
+        memcpy(&record, base + e.AddressOfRawData, sizeof(record));
+        if (record.signature == 0x53445352 && record.age == 1 && record.guid == expected) return true;
+    }
+    return false;
+}
+
+// Follow the crash-loop guard used by custom-corner-radius. Never participate
+// in repeated compositor restarts, even when the original fault is elsewhere.
+bool RecentRestarts() {
+    EVT_HANDLE query = EvtQuery(nullptr, L"Application",
+        L"*[System[Provider[@Name='Dwminit'] and Level=3 and TimeCreated[timediff(@SystemTime) <= 60000]]]",
+        EvtQueryChannelPath | EvtQueryReverseDirection);
+    if (!query) return true;
+    EVT_HANDLE events[2]{};
+    DWORD count{};
+    BOOL ok = EvtNext(query, ARRAYSIZE(events), events, 1000, 0, &count);
+    bool unsafe = count >= 2 || (!ok && GetLastError() != ERROR_NO_MORE_ITEMS);
+    for (DWORD i = 0; i < count; ++i) EvtClose(events[i]);
+    EvtClose(query);
+    return unsafe;
+}
+
+std::atomic<bool> ready{}, stopping{};
+PTP_WORK compiler{};
+LiquidGlassCore::ShaderBytecode shaders;
+
+// Record each startup milestone at most once. Never write to Windhawk storage
+// on a compositor thread, and don't let concurrent callbacks regress the status.
+enum class Stage { Ready, Marked, Identified, Drawing, Visible, Target, BorderDrawn, CaptionDrawn, Suspended };
+std::atomic<Stage> stage{Stage::Ready};
+enum class OverlayStep { Waiting, Scanning, Marked, Tracking, Composed };
+std::atomic<OverlayStep> overlayStep{OverlayStep::Waiting};
+std::atomic<UINT> overlayRecovery{};
+std::atomic<bool> autoBackdropReplaced{};
+PTP_WORK reporter{};
+bool (*highContrast)();
+template<class T>
+T Field(const void* object, ptrdiff_t offset) {
+    T value;
+    memcpy(&value, static_cast<const BYTE*>(object) + offset, sizeof(value));
+    return value;
+}
+
+#include "chrome.h"
+
+namespace title {
+struct alignas(4) Options {
+    bool enabled;
+    uint8_t glow, scale;
+    bool operator==(const Options&) const = default;
+};
+static_assert(std::atomic<Options>::is_always_lock_free);
+std::atomic<Options> requested{};
+enum class Status { Waiting, Failed, Drawn };
+std::atomic<Status> status{};
+}  // namespace title
+
+// Ordered by pipeline position. A later clipped or offscreen frame shouldn't
+// erase evidence that an earlier attempt made it past the same check.
+enum class Step : UINT {
+    Waiting, DeviceTarget, ApplyState, LocalShape, LocalRects, LocalCount, LocalRead,
+    Sheet, Owner, Transform, Bounds, BoundsRange, Occlusion, WorldShape, WorldRects,
+    WorldCount, WorldRead, Coverage, Clipped, Visible, Device, FlushList, Context, Flush,
+    Surface, DeviceSetup, Paint, Drawn
+};
+struct DrawResult {
+    Step step{Step::Waiting};
+    HRESULT hr{S_OK};
+};
+std::atomic<DrawResult> captionResult{}, borderResult{};
+
+void WriteResult(PCWSTR key, DrawResult result) {
+    static constexpr PCWSTR reasons[]{
+        L"Waiting for native draw", L"No device target", L"ApplyRenderStateInternal failed",
+        L"No local shape", L"Local shape is not rectangular", L"Local rectangle count outside 1-64",
+        L"Could not read local rectangles", L"Extended sheet, not a frame", L"Unknown D2D context owner",
+        L"Unsupported frame transform", L"GetTightBounds failed", L"Empty or out-of-range bounds",
+        L"GetUnOccludedWorldShape failed", L"No visible world shape", L"World shape is not rectangular",
+        L"World rectangle count outside 1-64", L"Could not read world rectangles",
+        L"Cannot safely subtract foreground coverage",
+        L"No whole pixels inside clip", L"Visible geometry collected", L"No D3D device",
+        L"FlushDrawList failed", L"No D2D context", L"D2D flush failed",
+        L"Unsupported or inaccessible render target", L"GPU initialization failed", L"No draw submitted",
+        L"Draw submitted through D2D clip"
+    };
+    static_assert(ARRAYSIZE(reasons) == static_cast<UINT>(Step::Drawn) + 1);
+    auto reason = reasons[static_cast<UINT>(result.step)];
+    if (FAILED(result.hr)) {
+        wchar_t text[128];
+        swprintf_s(text, ARRAYSIZE(text), L"%ls (0x%08lX)", reason, static_cast<ULONG>(result.hr));
+        Wh_SetStringValue(key, text);
+    } else {
+        Wh_SetStringValue(key, reason);
+    }
+}
+
+template<class T>
+void Advance(std::atomic<T>& progress, T next);
+
+#include "outline.h"
+
+void CALLBACK Report(PTP_CALLBACK_INSTANCE, void*, PTP_WORK) noexcept {
+    static constexpr PCWSTR names[]{
+        L"Shaders ready", L"Native color marked", L"Marked brush identified",
+        L"Drawing context matched", L"Visible frame geometry collected",
+        L"Render target opened", L"Border draw submitted", L"Caption draw submitted",
+        L"Glass suspended after GPU failure"
+    };
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static size_t lastStage = ARRAYSIZE(names);
+    static Step lastCaption{}, lastBorder{};
+    static bool reportedAuto{};
+    static OverlayStep lastOverlay{};
+    static UINT lastRecovery{};
+    AcquireSRWLockExclusive(&lock);
+    chrome::ReportStatus();
+    outline::ReportStatus();
+    static int lastTitle = -1;
+    int titleIndex = title::requested.load().enabled ? int(title::status.load()) : 3;
+    if (titleIndex != lastTitle) {
+        static constexpr PCWSTR names[]{L"Waiting for native title", L"Title brush failed; using Windows text",
+                                        L"Liquid Aero title drawn", L"Windows titles"};
+        Wh_SetStringValue(L"titleStatus", names[titleIndex]);
+        lastTitle = titleIndex;
+    }
+    auto current = static_cast<size_t>(stage.load());
+    auto caption = captionResult.load();
+    auto border = borderResult.load();
+    auto overlay = overlayStep.load();
+    if (overlay != lastOverlay) {
+        static constexpr PCWSTR overlayNames[]{
+            L"Waiting for glass in occlusion pass", L"Occlusion pass started",
+            L"Glass brush found; waiting for trackable geometry",
+            L"Tracking glass in occlusion pass", L"Requested composition behind glass"
+        };
+        Wh_SetStringValue(L"overlayStatus", overlayNames[static_cast<size_t>(overlay)]);
+        lastOverlay = overlay;
+    }
+    const UINT recovery = overlayRecovery.load();
+    if (recovery != lastRecovery) {
+        Wh_SetIntValue(L"overlayRecovery", recovery);
+        lastRecovery = recovery;
+    }
+    if (current != lastStage) Wh_SetStringValue(L"frameStatus", names[current]);
+    if (caption.step != lastCaption) WriteResult(L"captionStatus", caption);
+    if (border.step != lastBorder) WriteResult(L"borderStatus", border);
+    if (!reportedAuto && autoBackdropReplaced.load()) {
+        Wh_SetIntValue(L"autoBackdropReplaced", 1);
+        reportedAuto = true;
+    }
+    lastStage = current;
+    lastCaption = caption.step;
+    lastBorder = border.step;
+    ReleaseSRWLockExclusive(&lock);
+}
+
+template<class T>
+void Advance(std::atomic<T>& progress, T next) {
+    auto previous = progress.load(std::memory_order_relaxed);
+    while (previous < next) {
+        if (progress.compare_exchange_weak(previous, next)) {
+            SubmitThreadpoolWork(reporter);
+            break;
+        }
+    }
+}
+
+void Reached(Stage next) { Advance(stage, next); }
+
+namespace shaderCache {
+using Code = LiquidGlassCore::ShaderBytecode;
+struct Program {
+    const char* entry;
+    const char* target;
+    progress::Phase phase;
+    com_ptr<ID3DBlob> Code::*blob;
+};
+constexpr Program programs[]{
+    {"vs", "vs_5_0", progress::Phase::Vertex, &Code::vertex},
+    {"frameBlurPs", "ps_5_0", progress::Phase::Blur, &Code::blur},
+    {"framePs", "ps_5_0", progress::Phase::Glass, &Code::pixel},
+};
+constexpr PCWSTR key = L"frameShaders";
+
+// Detect source edits independently of the mod version. This is only a
+// freshness check; it never authenticates bytes from Windhawk storage.
+uint64_t InputKey() {
+    const auto& source = FrameRenderer::FrameShaderSource();
+    uint64_t hash = LiquidGlassCore::ShaderHash(14695981039346656037ULL, source.data(), source.size());
+    auto add = [&](const char* s) { hash = LiquidGlassCore::ShaderHash(hash, s, strlen(s) + 1); };
+    for (auto& macro : LiquidGlassCore::kMacros) {
+        if (!macro.Name) break;
+        add(macro.Name);
+        add(macro.Definition);
+    }
+    for (auto& program : programs) {
+        add(program.entry);
+        add(program.target);
+    }
+    const auto flags = LiquidGlassCore::kCompileFlags;
+    return LiquidGlassCore::ShaderHash(hash, &flags, sizeof(flags));
+}
+
+// Release pins: InputKey() and the SHA-256 of D3DCompressShaders in program
+// order. Only the exact reference bundle may reach the DXBC parser in DWM.
+// A different compiler or edited source can still run, without persistence.
+constexpr uint64_t inputs = 0x8fa0c2981eabc941ULL;
+constexpr size_t packedSize = 31351;
+bool Trusted(const void* data, size_t size) {
+    static constexpr BYTE expected[]{
+        0xbd,0xa5,0x5d,0x95,0x8d,0x53,0xc9,0xbf,0xd5,0xfc,0x78,0x80,0x8c,0xad,0x03,0xfb,
+        0x12,0xd8,0x7f,0xa8,0x1f,0x0f,0xa0,0x60,0x95,0x20,0x88,0x90,0x8e,0x39,0x36,0x37};
+    BYTE hash[sizeof(expected)];
+    DWORD length = sizeof(hash);
+    return size == packedSize && CryptHashCertificate2(BCRYPT_SHA256_ALGORITHM, 0, nullptr,
+        static_cast<const BYTE*>(data), DWORD(size), hash, &length) &&
+        length == sizeof(expected) && !memcmp(hash, expected, length);
+}
+
+bool Read(Code& code) {
+    std::unique_ptr<BYTE[]> data(new (std::nothrow) BYTE[packedSize]);
+    if (!data || !Trusted(data.get(), Wh_GetBinaryValue(key, data.get(), packedSize))) return false;
+    ID3DBlob* blobs[ARRAYSIZE(programs)]{};
+    UINT count{};
+    HRESULT hr = D3DDecompressShaders(data.get(), packedSize, ARRAYSIZE(blobs), 0, nullptr, 0, blobs, &count);
+    Code loaded;
+    bool valid = SUCCEEDED(hr) && count == ARRAYSIZE(blobs);
+    for (UINT i = 0; i < ARRAYSIZE(blobs); ++i) {
+        (loaded.*programs[i].blob).attach(blobs[i]);
+        if (!blobs[i]) valid = false;
+    }
+    if (valid) code = std::move(loaded);
+    return valid;
+}
+
+bool PrepareCode(Code& code) {
+    const bool cacheable = InputKey() == inputs;
+    if (cacheable && Read(code)) {
+        Wh_SetStringValue(L"shaderCache", L"Reused verified shaders");
+        return true;
+    }
+    Wh_SetStringValue(L"frameStatus", L"Compiling shaders");
+    D3D_SHADER_DATA parts[ARRAYSIZE(programs)]{};
+    for (UINT i = 0; i < ARRAYSIZE(programs); ++i) {
+        if (stopping) return false;
+        const auto& program = programs[i];
+        progress::Publish(program.phase);
+        auto& blob = code.*program.blob;
+        FrameRenderer::CompileFrameShader(program.entry, program.target, blob);
+        parts[i] = {blob->GetBufferPointer(), blob->GetBufferSize()};
+    }
+    if (stopping) return false;
+    com_ptr<ID3DBlob> packed;
+    const bool saved = cacheable &&
+        SUCCEEDED(D3DCompressShaders(ARRAYSIZE(parts), parts, 0, packed.put())) &&
+        Trusted(packed->GetBufferPointer(), packed->GetBufferSize()) &&
+        Wh_SetBinaryValue(key, packed->GetBufferPointer(), packedSize);
+    Wh_SetStringValue(L"shaderCache", saved ? L"Saved verified shaders" : L"Compiled without caching");
+    return true;
+}
+}  // namespace shaderCache
+
+void CALLBACK Prepare(PTP_CALLBACK_INSTANCE instance, void*, PTP_WORK) noexcept {
+    CallbackMayRunLong(instance);
+    try {
+        Wh_SetStringValue(L"frameStatus", L"Preparing shaders");
+        Wh_SetIntValue(L"autoBackdropReplaced", 0);
+        Wh_SetStringValue(L"overlayStatus", L"Waiting for glass in occlusion pass");
+        Wh_SetIntValue(L"overlayRecovery", 0);
+        WriteResult(L"captionStatus", {});
+        WriteResult(L"borderStatus", {});
+        LiquidGlassCore::ShaderBytecode code;
+        if (!shaderCache::PrepareCode(code) || stopping) return;
+        shaders = std::move(code);
+        SubmitThreadpoolWork(reporter);
+        AcquireSRWLockExclusive(&chrome::atlasLock);
+        ready = true;
+        const bool buttons = chrome::requested.load().enabled;
+        if (buttons && !stopping) chrome::QueuePaintLocked();
+        ReleaseSRWLockExclusive(&chrome::atlasLock);
+        progress::Publish(progress::Phase::Ready);
+        if (!buttons && !stopping) chrome::Refresh(false);
+        Wh_Log(L"Liquid frame shaders ready");
+    } catch (...) {
+        Wh_Log(L"Frame shaders unavailable: %08X", winrt::to_hresult().value);
+        Wh_SetStringValue(L"frameStatus", L"Shader compilation failed");
+        progress::Publish(progress::Phase::Failed);
+    }
+}
+
+#include "activation.h"
+
+HRESULT (*updateBackground)(void*);
+bool (*treatAsActive)(const void*);
+// Scope the same sample to both brush updates, including nested updates.
+thread_local FrameCommand backgroundState{};
+
+HRESULT UpdateBackground(void* window) {
+    if (!ready || stopping || highContrast()) return updateBackground(window);
+    FrameCommand next;
+    next.maximized = MaximizedMaterial(window);
+    const float target = treatAsActive(window) ? 0.f : 1.f;
+    next.inactive = target;
+    auto background = Field<const void*>(window, 0x110);
+    auto data = Field<const void*>(window, 0x2c8);
+    if (background && data) {
+        // SetCaptionColor caches its last RGBA at +0x118 on kUiPdb.
+        FrameCommand old;
+        if (ClassifyFrame(Field<float>(background, 0x124), old) && old.caption) {
+            if (old.maximized != next.maximized && title::requested.load().enabled) {
+                // CDWriteText::ValidateVisual tests bit 1 before creating
+                // its brush. Windows' own text color may not have changed.
+                if (auto text = Field<void*>(window, 0x208))
+                    activation::setDirty(text, 2);
+            }
+            next.inactive = activation::Update(data,
+                reinterpret_cast<uintptr_t>(window), old, next.maximized, target, activation::Clock::now());
+        }
+    }
+    const auto previous = std::exchange(backgroundState, next);
+    HRESULT hr = updateBackground(window);
+    backgroundState = previous;
+    return hr;
+}
+
+using SetColor = HRESULT (*)(void*, const D2D1_COLOR_F&);
+SetColor setCaption, setBorder;
+HRESULT Color(SetColor original, void* background, D2D1_COLOR_F color, bool caption) {
+    if (ready && !stopping && color.a == 1 && !highContrast()) {
+        // Non-opaque tags keep the backdrop in the occlusion walk.
+        color.a = FrameTag(caption, backgroundState.maximized, backgroundState.inactive);
+        Reached(Stage::Marked);
+    }
+    return original(background, color);
+}
+HRESULT Caption(void* background, const D2D1_COLOR_F& color) { return Color(setCaption, background, color, true); }
+HRESULT Border(void* background, const D2D1_COLOR_F& color) { return Color(setBorder, background, color, false); }
+
+// Legacy DWM geometry command and gsl::span ABI for kCorePdb only.
+struct GeometryCommand { UINT type, brush, geometry; };
+struct CommandSpan { size_t size; GeometryCommand const* data; };
+struct Resources { void** data; void** initial; UINT allocated, capacity, count; };
+constexpr UINT kDrawGeometry = 0x1b3;
+void* solidTable;
+void* drawingTable;
+void* ownerTable;
+// On kUiPdb the automatic Win32 title-bar material resolves to MAINWINDOW.
+// It hides the desktop behind the glass. Override the effective choice only;
+// never write the application's requested attribute or change explicit Mica.
+DWM_SYSTEMBACKDROP_TYPE (*effectiveBackdrop)(const void*);
+DWM_SYSTEMBACKDROP_TYPE EffectiveBackdrop(const void* window) {
+    auto effective = effectiveBackdrop(window);
+    if (effective != DWMSBT_MAINWINDOW || !ready || stopping || highContrast()) return effective;
+    auto data = Field<const void*>(window, 0x2c8);
+    if (!data || Field<UINT>(data, 0xcc) != DWMSBT_AUTO) return effective;
+    if (!autoBackdropReplaced.load(std::memory_order_relaxed) && !autoBackdropReplaced.exchange(true))
+        SubmitThreadpoolWork(reporter);
+    return DWMSBT_NONE;
+}
+
+FrameCommand Identify(void* renderData, UINT type, CommandSpan const& span) {
+    if (type != kDrawGeometry || span.size != sizeof(GeometryCommand) || !ready || stopping) return {};
+    auto const& command = *span.data;
+    auto resources = Field<Resources>(renderData, 0x88);
+    if (command.type != type || command.brush >= resources.count || command.geometry >= resources.count) return {};
+    auto brush = resources.data[command.brush];
+    if (!brush || Field<void*>(brush, 0) != solidTable) return {};
+    auto color = Field<D2D1_COLOR_F>(brush, 0x68);
+    FrameCommand frame;
+    if (!ClassifyFrame(color.a, frame)) return {};
+    Reached(Stage::Identified);
+    frame.geometry = resources.data[command.geometry];
+    frame.dark = .2126f * color.r + .7152f * color.g + .0722f * color.b < .5f;
+    return frame;
+}
+
+HRESULT (*tryList)(void*, void*, void*, void*, UINT, const CommandSpan&, bool*);
+HRESULT TryList(void* data, void* drawing, void* cache, void* builder, UINT type,
+                const CommandSpan& span, bool* succeeded) {
+    // A cached solid fill would never sample the changing backdrop.
+    if (Identify(data, type, span).geometry) {
+        *succeeded = false;
+        return S_OK;
+    }
+    return tryList(data, drawing, cache, builder, type, span, succeeded);
+}
+
+struct Shape;
+void (*releaseShape)(Shape*);
+struct Shape {
+    void* value{};
+    bool owns{true};
+    ~Shape() { releaseShape(this); }
+    Shape() = default;
+    Shape(const Shape&) = delete;
+    Shape& operator=(const Shape&) = delete;
+};
+HRESULT (*getShape)(void*, const D2D_SIZE_F*, Shape*);
+HRESULT (*tightBounds)(const Shape*, D2D_RECT_F*, const void*);
+HRESULT (*unoccluded)(void*, const void*, int, void**);
+int (*currentZ)(const void*);
+void (*transform)(const void*, D2D_MATRIX_3X2_F*);
+void (*clipBounds)(const void*, D2D_RECT_F*, bool);
+HRESULT (*applyState)(void*, bool);
+HRESULT (*flushList)(void*);
+void (*beginDraw)(void*);
+HRESULT (*legacy)(void*, void*, UINT, UINT, const CommandSpan&);
+
+D2D_RECT_F ScaleStrip(D2D_RECT_F r, D2D_SIZE_F scale) {
+    return {r.left * scale.width, r.top * scale.height, r.right * scale.width, r.bottom * scale.height};
+}
+
+D2D_RECT_F MapStrip(FrameRotation rotation, D2D_RECT_F r, float x, float y) {
+    r = rotation.Map(r);
+    r.left += x; r.right += x;
+    r.top += y; r.bottom += y;
+    return r;
+}
+
+// The pinned CDrawingContext declines the fast shape query for some passes,
+// including those with no occlusion context or zero depth. Only this HRESULT
+// permits replay of the original rectangles through the native D2D clip.
+constexpr HRESULT kNoWorldShape = static_cast<HRESULT>(0x8898008B);
+struct Regions {
+    RECT outer{};
+    std::array<RECT, 64> pieces{};
+    UINT count{};
+    std::array<D2D_RECT_F, 8> mapped{};
+    UINT mappedCount{};
+    LONG localTop{};
+    LONG sideTop{}, sideHeight{};
+    FrameRotation rotation{};
+
+    // Use the original thin vertical rectangles, never the damage or
+    // occlusion fragments. A caption by itself has no side illumination.
+    void MeasureSides(const D2D_RECT_F* rects, UINT size, D2D_RECT_F bounds, float offsetY) {
+        float top = bounds.bottom, bottom = bounds.top;
+        for (UINT i = 0; i < size; ++i) {
+            const auto& r = rects[i];
+            if ((r.left == bounds.left || r.right == bounds.right) &&
+                r.right - r.left < (bounds.right - bounds.left) * .5f) {
+                top = std::min(top, r.top);
+                bottom = std::max(bottom, r.bottom);
+            }
+        }
+        if (bottom <= top) return;
+        sideTop = LONG(std::floor(top + offsetY));
+        // Vista pins the bottom at bottomMargin + trunc(0.75 * innerHeight).
+        sideHeight = (LONG(std::ceil(bottom + offsetY)) - sideTop + 3) / 4;
+    }
+
+    // Remove every pixel touched by an opaque foreground rectangle, rounding
+    // outward (the opposite of rounding the frame inward). Work backwards so
+    // replacing a piece with its fragments doesn't revisit them for this cut.
+    bool Subtract(D2D_RECT_F cover) {
+        if (!std::isfinite(cover.left) || !std::isfinite(cover.top) ||
+            !std::isfinite(cover.right) || !std::isfinite(cover.bottom)) return false;
+        if (cover.right <= cover.left || cover.bottom <= cover.top) return true;
+        for (UINT i = count; i-- > 0;) {
+            RECT r = pieces[i];
+            float l = std::max(float(r.left), cover.left), t = std::max(float(r.top), cover.top);
+            float right = std::min(float(r.right), cover.right), bottom = std::min(float(r.bottom), cover.bottom);
+            if (l >= right || t >= bottom) continue;
+            RECT cut{LONG(std::floor(l)), LONG(std::floor(t)), LONG(std::ceil(right)), LONG(std::ceil(bottom))};
+            pieces[i] = pieces[--count];
+            RECT remaining[]{
+                {r.left, r.top, r.right, cut.top}, {r.left, cut.bottom, r.right, r.bottom},
+                {r.left, cut.top, cut.left, cut.bottom}, {cut.right, cut.top, r.right, cut.bottom}
+            };
+            for (auto& part : remaining) {
+                if (IsRectEmpty(&part)) continue;
+                if (count == pieces.size()) return false;
+                pieces[count++] = part;
+            }
+        }
+        return true;
+    }
+
+    bool RemoveForeground(void* drawing, int z) {
+        // Mirror CDrawingContext::IsOccluded on kCorePdb: zero depth or no
+        // coverage set means normal painter order. D2D still owns the clip.
+        auto context = Field<const BYTE*>(drawing, 0x1f18);
+        if (z < 0) return false;
+        if (!context || !z) return true;
+        auto entries = Field<const BYTE*>(context, 0x240);
+        UINT size = Field<UINT>(context, 0x258);
+        if (size > 4096 || (size && !entries)) return false;
+        for (UINT i = 0; i < size && count; ++i) {
+            auto entry = entries + i * 0x30;
+            if (Field<int>(entry, 0x10) >= z) break;
+            if (!Subtract(Field<D2D_RECT_F>(entry, 0))) return false;
+        }
+        return true;
+    }
+
+    static Step RectanglesOf(const Shape& shape, D2D_RECT_F (&rects)[64], UINT& size, bool world) {
+        auto table = Field<void**>(shape.value, 0);
+        using Count = bool (*)(const void*, UINT*);
+        using Rectangles = bool (*)(const void*, D2D_RECT_F*, UINT);
+        size = 0;
+        if (!reinterpret_cast<Count>(table[8])(shape.value, &size))
+            return world ? Step::WorldRects : Step::LocalRects;
+        if (!size || size > ARRAYSIZE(rects)) return world ? Step::WorldCount : Step::LocalCount;
+        if (!reinterpret_cast<Rectangles>(table[10])(shape.value, rects, size))
+            return world ? Step::WorldRead : Step::LocalRead;
+        return Step::Visible;
+    }
+
+    DrawResult Collect(void* drawing, FrameCommand command) {
+        Shape local, world;
+        HRESULT hr = getShape(command.geometry, nullptr, &local);
+        if (FAILED(hr) || !local.value) return {Step::LocalShape, hr};
+        // Test the original shape, not the clipped draw. An extended glass
+        // sheet can look like a frame strip when another window covers it.
+        D2D_RECT_F rects[64];
+        UINT size;
+        auto step = RectanglesOf(local, rects, size, false);
+        if (step != Step::Visible) return {step};
+        for (UINT i = 0; i < size; ++i) {
+            auto& r = rects[i];
+            if (std::min(r.right - r.left, r.bottom - r.top) > 256) return {Step::Sheet};
+        }
+        D2D_RECT_F bounds{}, clip{};
+        D2D_MATRIX_3X2_F m{};
+        // These two virtual methods take the ID2DContextOwner subobject.
+        // The other CDrawingContext methods below take the complete object.
+        auto owner = static_cast<BYTE*>(drawing) + 0x18;
+        if (Field<void*>(owner, 0) != ownerTable) return {Step::Owner};
+        transform(owner, &m);
+        D2D_SIZE_F scale;
+        if (!rotation.Set(m._11, m._12, m._21, m._22, scale)) return {Step::Transform};
+        hr = tightBounds(&local, &bounds, nullptr);
+        if (FAILED(hr)) return {Step::Bounds, hr};
+        const float localY = bounds.top;
+        if (scale.width != 1 || scale.height != 1) {
+            bounds = ScaleStrip(bounds, scale);
+            for (UINT i = 0; i < size; ++i) rects[i] = ScaleStrip(rects[i], scale);
+        }
+        const auto localBounds = bounds;
+        bounds = MapStrip(rotation, bounds, m._31, m._32);
+        if (!(bounds.left >= -32768 && bounds.top >= -32768 && bounds.right <= 32768 &&
+              bounds.bottom <= 32768 && bounds.left < bounds.right && bounds.top < bounds.bottom))
+            return {Step::BoundsRange};
+        outer = {LONG(std::floor(bounds.left)), LONG(std::floor(bounds.top)),
+                 LONG(std::ceil(bounds.right)), LONG(std::ceil(bounds.bottom))};
+        if (command.caption) {
+            mapped[0] = bounds;
+            mappedCount = 1;
+        } else if (size <= mapped.size()) {
+            for (UINT i = 0; i < size; ++i)
+                mapped[i] = MapStrip(rotation, rects[i], m._31, m._32);
+            mappedCount = size;
+        }
+        // A lower border shape may start below the caption in window space.
+        // Retain the common origin before visibility and damage subtraction.
+        if (!command.caption) {
+            const float offsetY = rotation.c * m._32 - rotation.s * m._31;
+            if (localY > 0 && localY <= 256)
+                localTop = rotation.Inverse().Map(outer).top - LONG(std::floor(offsetY));
+            MeasureSides(rects, size, localBounds, offsetY);
+        }
+        int z = currentZ(owner);
+        hr = unoccluded(drawing, local.value, z, &world.value);
+        const bool needsCoverage = hr == kNoWorldShape;
+        if (needsCoverage) {
+            // rects still contains the individual local strips, not their
+            // bounding box. Never fill a hole between them (e.g. the client).
+            for (UINT i = 0; i < size; ++i)
+                rects[i] = MapStrip(rotation, rects[i], m._31, m._32);
+        } else {
+            if (FAILED(hr)) return {Step::Occlusion, hr};
+            if (!world.value) return {Step::WorldShape};
+            step = RectanglesOf(world, rects, size, true);
+            if (step != Step::Visible) return {step};
+        }
+        clipBounds(drawing, &clip, false);
+        for (UINT i = 0; i < size; ++i) {
+            auto& r = rects[i];
+            float l = std::max({r.left, clip.left, bounds.left, 0.f});
+            float t = std::max({r.top, clip.top, bounds.top, 0.f});
+            float right = std::min({r.right, clip.right, bounds.right});
+            float bottom = std::min({r.bottom, clip.bottom, bounds.bottom});
+            if (!(l < right && t < bottom)) continue;
+            RECT piece{LONG(std::ceil(l)), LONG(std::ceil(t)), LONG(std::floor(right)), LONG(std::floor(bottom))};
+            if (!IsRectEmpty(&piece)) pieces[count++] = piece;
+        }
+        if (needsCoverage && count && !RemoveForeground(drawing, z)) return {Step::Coverage};
+        return {count ? Step::Visible : Step::Clipped};
+    }
+};
+
+// A promoted hardware plane leaves a transparent hole in the render target.
+// As in OpenGlass GlassIntegrity, decline promotion during DWM's front-to-back
+// occlusion walk, before the renderer takes its snapshot.
+const void* (*currentVisual)(const void*);
+HRESULT (*computeOcclusion)(void*, const void*, const void*, float, const void*);
+HRESULT (*occlusionGeometry)(void*, void*, void*);
+HRESULT (*postSubgraph)(void*, const void*, bool*);
+const D2D_MATRIX_4X4_F* (*matrixTop)(const void*);
+HRESULT (*recordOverlay)(void*, void*, const D2D_RECT_F&, void*, void*, const D2D_RECT_F&,
+                         const D2D_RECT_F&, const D2D_RECT_F&, const void*, const void*,
+                         DXGI_MODE_ROTATION, UINT, bool);
+
+// PreSubgraph skips collecting small visuals (< 75,000 px² on kCorePdb) and
+// prunes subtrees outside the current dirty region (e.g., when a partially
+// overlapped overlay repaints only its exposed area). Remember each glass
+// frame's caption/border strips and visual ancestor chain for this output.
+// Stored pointers are weak identities only; live pointers are read only while
+// DWM visits them, never dereferenced from the table.
+struct FrameKey {
+    const void* context{};
+    const void* content{};
+};
+struct DrawnFrame {
+    const void* visual{};
+    std::array<const void*, 16> ancestors{};
+    UINT ancestorCount{};
+    D2D_RECT_F caption{};
+    bool hasCaption{};
+    std::array<D2D_RECT_F, 8> borders{};
+    UINT borderCount{};
+    bool seen{};
+};
+thread_local FrameKey drawnKeys[128];
+thread_local DrawnFrame drawnFrames[128];
+thread_local UINT drawnFrameCount{};
+
+int FindFrame(const void* context, const void* content) {
+    for (UINT i = 0; i < drawnFrameCount; ++i)
+        if (drawnKeys[i].context == context && drawnKeys[i].content == content)
+            return static_cast<int>(i);
+    return -1;
+}
+
+void RemoveFrame(UINT i) {
+    --drawnFrameCount;
+    drawnKeys[i] = drawnKeys[drawnFrameCount];
+    drawnFrames[i] = drawnFrames[drawnFrameCount];
+    drawnKeys[drawnFrameCount] = {};
+    drawnFrames[drawnFrameCount] = {};
+}
+
+DrawnFrame* UpsertFrame(const void* context, const void* content) {
+    int index = FindFrame(context, content);
+    if (index >= 0) return &drawnFrames[index];
+    if (drawnFrameCount < ARRAYSIZE(drawnFrames)) {
+        UINT slot = drawnFrameCount++;
+        drawnKeys[slot] = {context, content};
+        drawnFrames[slot] = {};
+        return &drawnFrames[slot];
+    }
+    // Overwrite the oldest entry only if more than 128 glass frames are active.
+    drawnKeys[0] = {context, content};
+    drawnFrames[0] = {};
+    return &drawnFrames[0];
+}
+
+void CaptureAncestors(DrawnFrame& slot, const void* visual, const void* tree) {
+    slot.visual = visual;
+    slot.ancestorCount = 0;
+    if (!visual) return;
+    // kCorePdb: CVisualTree::m_pRoot at +0x48, CVisual::m_pParent at +0x58.
+    const auto root = tree ? Field<const void*>(tree, 0x48) : nullptr;
+    auto current = Field<const void*>(visual, 0x58);
+    while (current && current != root && slot.ancestorCount < slot.ancestors.size()) {
+        for (UINT i = 0; i < slot.ancestorCount; ++i)
+            if (slot.ancestors[i] == current) return;
+        slot.ancestors[slot.ancestorCount++] = current;
+        current = Field<const void*>(current, 0x58);
+    }
+}
+
+bool DeviceToPage(const void* context, const D2D_RECT_F* in, D2D_RECT_F* out, UINT count) {
+    // CDrawingContext::DrawVisualTree installs the page-to-device matrix
+    // on this occlusion context. Overlay candidates use page coordinates.
+    if (!Field<BYTE>(context, 0x5f4)) {
+        for (UINT i = 0; i < count; ++i) out[i] = in[i];
+        return true;
+    }
+    const auto m = Field<D2D_MATRIX_4X4_F>(context, 0x5fc);
+    FrameRotation rotation;
+    D2D_SIZE_F scale;
+    if (m._14 || m._24 || m._44 != 1 || !rotation.Set(m._11, m._12, m._21, m._22, scale))
+        return false;
+    const auto inv = rotation.Inverse();
+    const D2D_SIZE_F invScale{1 / scale.width, 1 / scale.height};
+    for (UINT i = 0; i < count; ++i) {
+        auto r = in[i];
+        r.left -= m._41; r.right -= m._41;
+        r.top -= m._42; r.bottom -= m._42;
+        out[i] = ScaleStrip(inv.Map(r), invScale);
+    }
+    return true;
+}
+
+void StoreFrameStrips(DrawnFrame& slot, const D2D_RECT_F* page, UINT count, bool caption, bool maximized) {
+    if (caption) {
+        if (count == 1) {
+            slot.caption = page[0];
+            slot.hasCaption = true;
+            if (maximized) slot.borderCount = 0;
+        }
+    } else if (count <= slot.borders.size()) {
+        for (UINT i = 0; i < count; ++i) slot.borders[i] = page[i];
+        slot.borderCount = count;
+    }
+}
+
+void RememberFrame(const void* drawing, const void* content, const D2D_RECT_F* deviceStrips,
+                   UINT count, bool caption, bool maximized) {
+    auto context = Field<const void*>(drawing, 0x1f18);
+    if (!context || !content || !count || count > 8) return;
+    D2D_RECT_F page[8];
+    if (!DeviceToPage(context, deviceStrips, page, count)) {
+        int index = FindFrame(context, content);
+        if (index >= 0) RemoveFrame(static_cast<UINT>(index));
+        return;
+    }
+    auto slot = UpsertFrame(context, content);
+    StoreFrameStrips(*slot, page, count, caption, maximized);
+    // kCorePdb: CDrawingContext::DrawVisualTree stores CVisualTree* at +0x1f08.
+    const auto visual = currentVisual(drawing);
+    if (visual && Field<const void*>(visual, 0x100) == content)
+        CaptureAncestors(*slot, visual, Field<const void*>(drawing, 0x1f08));
+}
+
+void RememberTracked(const void* context, const D2D_RECT_F* page, UINT count, bool caption, bool maximized) {
+    if (!context || !count || count > 8) return;
+    const auto visual = Field<const void*>(context, 0x40);
+    const auto content = visual ? Field<const void*>(visual, 0x100) : nullptr;
+    if (!content) return;
+    auto slot = UpsertFrame(context, content);
+    StoreFrameStrips(*slot, page, count, caption, maximized);
+    // kCorePdb: COcclusionContext::Compute stores CVisualTree* at +0x8.
+    CaptureAncestors(*slot, visual, Field<const void*>(context, 0x8));
+    slot->seen = true;
+}
+
+struct OverlayPass {
+    struct Strip { D2D_RECT_F rect; UINT depth, flags; };
+    struct Block {
+        Block* previous{};
+        UINT count{};
+        Strip strips[128];
+    };
+    void* context;
+    bool walked{};
+    bool truncated{};
+    Block first;
+    Block* tail = &first;
+
+    explicit OverlayPass(void* drawing) : context(drawing) {}
+    OverlayPass(const OverlayPass&) = delete;
+    OverlayPass& operator=(const OverlayPass&) = delete;
+    ~OverlayPass() {
+        while (tail != &first) delete std::exchange(tail, tail->previous);
+    }
+
+    // kCorePdb: COcclusionContext::PostSubgraph advances Z by two per visual.
+    UINT Depth() const { return Field<UINT>(context, 0x684); }
+
+    void EmitFrame(const DrawnFrame& slot, UINT depth, UINT flags) {
+        if (slot.hasCaption) Add(&slot.caption, 1, depth, flags);
+        if (slot.borderCount) Add(slot.borders.data(), slot.borderCount, depth, flags);
+    }
+
+    void Track(void* geometry, FrameCommand frame) {
+        // The occlusion walk has its own matrix stack. Use it directly:
+        // some passes have already folded in the display rotation.
+        auto m = matrixTop(static_cast<BYTE*>(context) + 0x20);
+        FrameRotation rotation;
+        if (!m || m->_14 != 0 || m->_24 != 0 || m->_44 != 1) return;
+        D2D_SIZE_F scale;
+        if (!rotation.Set(m->_11, m->_12, m->_21, m->_22, scale)) return;
+        const bool scaled = scale.width != 1 || scale.height != 1;
+        Shape shape;
+        if (FAILED(getShape(geometry, nullptr, &shape)) || !shape.value) return;
+        D2D_RECT_F rects[64];
+        UINT size;
+        if (Regions::RectanglesOf(shape, rects, size, false) != Step::Visible) return;
+        for (UINT i = 0; i < size; ++i) {
+            auto& r = rects[i];
+            if (std::min(r.right - r.left, r.bottom - r.top) > 256) return;
+            if (scaled) r = ScaleStrip(r, scale);
+            r = MapStrip(rotation, r, m->_41, m->_42);
+            if (!(r.left >= -32768 && r.top >= -32768 && r.right <= 32768 &&
+                  r.bottom <= 32768 && r.left < r.right && r.top < r.bottom)) return;
+        }
+        Add(rects, size, Depth(), scaled ? 1u : 0u);
+        RememberTracked(context, rects, size, frame.caption, frame.maximized);
+    }
+
+    void Add(const D2D_RECT_F* rects, UINT size, UINT z, UINT flags) {
+        // Keep normal passes allocation-free. Never merge disjoint strips
+        // into a bounding box: that would suppress client-only overlays.
+        if (size > ARRAYSIZE(tail->strips) - tail->count) {
+            auto extra = new (std::nothrow) Block;
+            if (!extra) return;
+            extra->previous = tail;
+            tail = extra;
+        }
+        for (UINT i = 0; i < size; ++i) tail->strips[tail->count++] = {rects[i], z, flags};
+        Advance(overlayStep, OverlayStep::Tracking);
+    }
+
+    bool Overlaps(const D2D_RECT_F& candidate) const {
+        if (!first.count || !(candidate.left < candidate.right && candidate.top < candidate.bottom))
+            return false;
+        const UINT z = Depth();
+        for (auto block = tail; block; block = block->previous) {
+            for (UINT i = 0; i < block->count; ++i) {
+                const auto& [r, depth, recovery] = block->strips[i];
+                if (depth >= z || candidate.left >= r.right || candidate.right <= r.left ||
+                    candidate.top >= r.bottom || candidate.bottom <= r.top) continue;
+                const UINT flags = recovery | (block != &first ? 2u : 0u);
+                if (flags && (overlayRecovery.load(std::memory_order_relaxed) & flags) != flags &&
+                    (overlayRecovery.fetch_or(flags) & flags) != flags)
+                    SubmitThreadpoolWork(reporter);
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+thread_local OverlayPass* activePass{};
+
+HRESULT ComputeOcclusion(void* context, const void* tree, const void* rects, float scale, const void* overlays) {
+    OverlayPass pass(context);
+    struct Restore {
+        OverlayPass* previous;
+        ~Restore() { activePass = previous; }
+    } restore{std::exchange(activePass, ready && !stopping && !highContrast() ? &pass : nullptr)};
+    if (activePass) Advance(overlayStep, OverlayStep::Scanning);
+    HRESULT hr = computeOcclusion(context, tree, rects, scale, overlays);
+    if (!activePass || FAILED(hr)) {
+        for (UINT i = drawnFrameCount; i-- > 0;)
+            if (drawnKeys[i].context == context) RemoveFrame(i);
+    } else if (pass.walked) {
+        // Only evict unseen frames after a complete tree walk. Early-return
+        // cache hits (S_FALSE), empty dirty regions (!walked), and mid-walk
+        // full-occlusion stops (truncated) do not visit the full tree.
+        // Even a partial walk can mark a frame seen. Do not let that mark
+        // suppress ancestor recovery during the next dirty-region walk.
+        const bool complete = hr != S_FALSE && !pass.truncated;
+        for (UINT i = drawnFrameCount; i-- > 0;) {
+            if (drawnKeys[i].context != context) continue;
+            if (complete && !drawnFrames[i].seen) RemoveFrame(i);
+            else drawnFrames[i].seen = false;
+        }
+    }
+    return hr;
+}
+
+HRESULT PostSubgraph(void* context, const void* tree, bool* visit) {
+    auto pass = activePass;
+    if (!pass || pass->context != context) return postSubgraph(context, tree, visit);
+    pass->walked = true;
+    if (!drawnFrameCount) {
+        const HRESULT hr = postSubgraph(context, tree, visit);
+        if (SUCCEEDED(hr) && visit && !*visit) pass->truncated = true;
+        return hr;
+    }
+    // kCorePdb: PostSubgraph takes the current CVisual from +0x40;
+    // CollectOcclusion reads its content at +0x100; PreSubgraph increments
+    // skip depth at +0x688 and pushes non-empty clipped world bounds onto
+    // the stack whose count lives at +0x6a0 (popped by PostSubgraph).
+    const auto visual = Field<const void*>(context, 0x40);
+    const auto content = visual ? Field<const void*>(visual, 0x100) : nullptr;
+    const UINT depth = pass->Depth();
+    const UINT skipDepth = Field<UINT>(context, 0x688);
+    const UINT boundsBefore = Field<UINT>(context, 0x6a0);
+    const HRESULT hr = postSubgraph(context, tree, visit);
+    if (SUCCEEDED(hr)) {
+        if (visit && !*visit) pass->truncated = true;
+        const int directIndex = content ? FindFrame(context, content) : -1;
+        if (directIndex >= 0) {
+            auto& slot = drawnFrames[directIndex];
+            // RememberTracked already captured this path for current geometry.
+            if (!slot.seen || slot.visual != visual) CaptureAncestors(slot, visual, tree);
+            slot.seen = true;
+            // Current geometry always wins, especially while moving/resizing.
+            const auto tail = pass->tail;
+            if (!tail->count || tail->strips[tail->count - 1].depth != depth)
+                pass->EmitFrame(slot, depth, 4u);
+        }
+        // A visible, opaque, unclipped ancestor pruned by PreSubgraph (e.g.
+        // outside the current dirty region) pops its bounds entry at +0x6a0
+        // and enters PostSubgraph with skipDepth == 1. Emit any remembered
+        // glass descendants at this ancestor's front-to-back depth.
+        if (visual && skipDepth == 1 && Field<UINT>(context, 0x6a0) < boundsBefore) {
+            for (UINT i = 0; i < drawnFrameCount; ++i) {
+                if (drawnKeys[i].context != context || drawnFrames[i].seen) continue;
+                auto& slot = drawnFrames[i];
+                bool descendant = slot.visual == visual;
+                for (UINT a = 0; !descendant && a < slot.ancestorCount; ++a)
+                    descendant = slot.ancestors[a] == visual;
+                if (!descendant) continue;
+                slot.seen = true;
+                pass->EmitFrame(slot, depth, 8u);
+            }
+        }
+    }
+    return hr;
+}
+
+HRESULT OcclusionGeometry(void* context, void* brush, void* geometry) {
+    HRESULT hr = occlusionGeometry(context, brush, geometry);
+    if (SUCCEEDED(hr) && activePass && activePass->context == context && brush && geometry &&
+        Field<void*>(brush, 0) == solidTable) {
+        float tag = Field<D2D1_COLOR_F>(brush, 0x68).a;
+        FrameCommand frame;
+        if (ClassifyFrame(tag, frame)) {
+            Advance(overlayStep, OverlayStep::Marked);
+            activePass->Track(geometry, frame);
+        }
+    }
+    return hr;
+}
+
+HRESULT RecordOverlay(void* context, void* visual, const D2D_RECT_F& bounds, void* surface,
+                      void* realization, const D2D_RECT_F& source, const D2D_RECT_F& dest,
+                      const D2D_RECT_F& clip, const void* corners, const void* matrix,
+                      DXGI_MODE_ROTATION rotation, UINT flags, bool option) {
+    if (activePass && ready && !stopping && activePass->Overlaps(bounds)) {
+        Advance(overlayStep, OverlayStep::Composed);
+        return S_OK;
+    }
+    return recordOverlay(context, visual, bounds, surface, realization, source, dest, clip,
+                         corners, matrix, rotation, flags, option);
+}
+
+// kCorePdb: GetCurrentTargetTreeBounds returns a TMilRect through the
+// second x64 argument. Its origin locates this monitor in desktop space.
+D2D_RECT_F* (*targetTreeBounds)(const void*, D2D_RECT_F*);
+
+struct Surface {
+    com_ptr<ID3D11Texture2D> texture;
+    com_ptr<ID3D11Device> device;
+    UINT index{};
+    DXGI_FORMAT format{};
+    RECT bounds{};
+
+    // Use the same upright axes as the lens. A portrait output can have
+    // a landscape texture, and the inverse rotation can put its origin
+    // on a negative axis even on the primary display.
+    RECT Desktop(const void* drawing, FrameRotation rotation) const {
+        RECT output = rotation.Inverse().Map(bounds);
+        LONG w = output.right - output.left, h = output.bottom - output.top;
+        LONG width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        LONG height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (width == w && height == h) return output;
+        D2D_RECT_F tree{};
+        targetTreeBounds(drawing, &tree);
+        LONG x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        // If the target is magnified, offscreen or being reconfigured,
+        // omit only the reflection rather than painting the wrong monitor.
+        if (!(tree.left >= x && tree.top >= y && tree.right <= x + width &&
+              tree.bottom <= y + height && tree.right - tree.left == w &&
+              tree.bottom - tree.top == h)) return {};
+        RECT desktop{x, y, x + width, y + height};
+        OffsetRect(&desktop, output.left - LONG(tree.left), output.top - LONG(tree.top));
+        return desktop;
+    }
+
+    bool Open(ID2D1DeviceContext* context) {
+        com_ptr<ID2D1Image> image;
+        context->GetTarget(image.put());
+        if (!image) return false;
+        auto bitmap = image.try_as<ID2D1Bitmap1>();
+        if (!bitmap) return false;
+        format = bitmap->GetPixelFormat().format;
+        if (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM) return false;
+        com_ptr<IDXGISurface> surface;
+        if (FAILED(bitmap->GetSurface(surface.put()))) return false;
+        auto subresource = surface.try_as<IDXGISurface2>();
+        if (!subresource || FAILED(subresource->GetResource(__uuidof(ID3D11Texture2D), texture.put_void(), &index))) return false;
+        D3D11_TEXTURE2D_DESC desc{};
+        texture->GetDesc(&desc);
+        if (desc.SampleDesc.Count != 1 || !(desc.BindFlags & D3D11_BIND_RENDER_TARGET) ||
+            (desc.MiscFlags & (D3D11_RESOURCE_MISC_HW_PROTECTED | D3D11_RESOURCE_MISC_RESTRICTED_CONTENT))) return false;
+        texture->GetDevice(device.put());
+        UINT mip = index % desc.MipLevels;
+        bounds = {0, 0, LONG(std::max(1u, desc.Width >> mip)), LONG(std::max(1u, desc.Height >> mip))};
+        return true;
+    }
+};
+
+// Load each group once per draw. Color and intensity always change together.
+struct alignas(8) GlassSettings {
+    uint8_t refraction, thickness, rim, aberration, bevel, reflection, corners, blurRadius;
+};
+struct alignas(8) Colorization {
+    DWORD rgb;
+    uint8_t intensity;
+};
+static_assert(std::atomic<GlassSettings>::is_always_lock_free && std::atomic<Colorization>::is_always_lock_free);
+std::atomic<GlassSettings> glassSettings{};
+std::atomic<Colorization> colorization{};
+
+#include "title.h"
+
+DWORD ParseGlassColor(PCWSTR text) {
+    if (*text != L'#') return CLR_INVALID;
+    DWORD rgb = 0;
+    for (int i = 1; i <= 6; ++i) {
+        wchar_t c = text[i];
+        if (c >= L'0' && c <= L'9') rgb = (rgb << 4) | (c - L'0');
+        else if (c >= L'a' && c <= L'f') rgb = (rgb << 4) | (c - L'a' + 10);
+        else if (c >= L'A' && c <= L'F') rgb = (rgb << 4) | (c - L'A' + 10);
+        else return CLR_INVALID;
+    }
+    return text[7] ? CLR_INVALID : rgb;
+}
+
+void LoadSettings() {
+    auto percent = [](PCWSTR key, int maximum = 100, int minimum = 0) {
+        return static_cast<uint8_t>(std::clamp(Wh_GetIntSetting(key), minimum, maximum));
+    };
+    chrome::Select({Wh_GetIntSetting(L"liquidButtons") != 0, percent(L"buttonWidth", 100, 60),
+                    percent(L"buttonHeight", 70, 42), percent(L"buttonGlow")});
+    PCWSTR color = Wh_GetStringSetting(L"glassColor");
+    Colorization tint{ParseGlassColor(color), percent(L"tint")};
+    auto previous = colorization.exchange(tint);
+    Wh_FreeStringSetting(color);
+    title::Options titles{Wh_GetIntSetting(L"liquidTitles") != 0,
+                          percent(L"titleGlow"), percent(L"titleScale",115,85)};
+    auto old = title::requested.exchange(titles);
+    const bool titlesChanged = (old.enabled || titles.enabled) &&
+        (old != titles || previous.rgb != tint.rgb || previous.intensity != tint.intensity);
+    const bool shadows = Wh_GetIntSetting(L"windowShadows") != 0;
+    const bool shadowsChanged = outline::shadowsEnabled.exchange(shadows) != shadows;
+    // Both title brushes and border surfaces are cached by uDWM.
+    if (ready && !stopping && (titlesChanged || shadowsChanged)) {
+        if (titlesChanged) title::status = title::Status::Waiting;
+        if (shadowsChanged) outline::status = outline::Status::Waiting;
+        SubmitThreadpoolWork(reporter);
+        chrome::Refresh(false);
+    }
+    glassSettings.store({percent(L"refraction", 200), percent(L"thickness", 200),
+                         percent(L"rim"), percent(L"aberration"), percent(L"bevel"),
+                         percent(L"reflection"), percent(L"corners"), percent(L"blurRadius", 12)},
+                        std::memory_order_relaxed);
+}
+
+FrameMaterial FrameOptics(FrameCommand command, float scale) {
+    const auto settings = glassSettings.load(std::memory_order_relaxed);
+    const auto tint = colorization.load(std::memory_order_relaxed);
+    FrameMaterial material;
+    material.nativeClip = true;
+    const float dim = command.inactive;
+    material.inactive = dim;
+    material.maximized = command.maximized;
+    material.lightCaption = command.maximized && !command.dark && !title::requested.load().enabled;
+    material.reflection = settings.reflection / 100.f * (material.maximized
+        ? std::lerp(.50f, .20f, dim) : std::lerp(.90f, .40f, dim));
+    auto& optics = material.optics;
+    if (tint.rgb == CLR_INVALID) {
+        liquid_glass::ResolveBodyTintTheme(optics, command.dark);
+    } else {
+        optics.bodyTintR = ((tint.rgb >> 16) & 255) / 255.f;
+        optics.bodyTintG = ((tint.rgb >> 8) & 255) / 255.f;
+        optics.bodyTintB = (tint.rgb & 255) / 255.f;
+    }
+    optics.dpiScale = scale;
+    optics.blur = std::round(settings.blurRadius * scale);
+    if (material.maximized) {
+        // Keep SP2's 75% colorization weight, but dye the real backdrop.
+        optics.bodyTint = tint.intensity * .0075f;
+        optics.bezelWidth = 0;
+        optics.refraction = 0;
+        return material;
+    }
+    material.bevel = settings.bevel / 100.f * std::lerp(1.f, .75f, dim);
+    material.corners = settings.corners / 100.f * std::lerp(1.f, .65f, dim);
+    // Part 44 has separate alpha profiles AND 100% / 50% theme opacity.
+    material.sides = settings.corners / 100.f * std::lerp(192.f, 25.f, dim) / 255.f;
+    optics.refraction = settings.refraction / 100.f;
+    optics.bodyTint = tint.intensity / 100.f * std::lerp(1.f, .55f, dim);
+    // Refract the filtered backdrop all the way to the rim. Mixing the
+    // sharp premultiplied input back in would darken transparent edges.
+    // Lighting stays sharp; compensate for the loss of local contrast.
+    optics.sharpRimBlur = 0;
+    optics.bodySaturation = 1.12f + .01f * settings.blurRadius;
+    // The shader applies rim saturation and Fresnel independently of opacity.
+    float highlight = settings.rim / 55.f;
+    optics.rimSaturation = 1.f + .5f * highlight;
+    optics.fresnel *= highlight;
+    optics.rimOpacity = settings.rim / 100.f;
+    optics.aberration = settings.aberration / 100.f;
+    // One optical profile for the entire perimeter, including single-pixel rails.
+    optics.bezelWidth = 18.f * scale;
+    optics.thickness = 14.f * scale * settings.thickness / 100.f;
+    return material;
+}
+
+struct DeviceResources {
+    struct Snapshot {
+        UINT width{}, height{};
+        DXGI_FORMAT format{};
+        com_ptr<ID3D11Texture2D> texture;
+        com_ptr<ID3D11ShaderResourceView> view;
+        com_ptr<ID3D11RenderTargetView> output;
+        com_ptr<ID2D1Bitmap1> bitmap;
+        com_ptr<ID2D1Device> domain;
+        FrameRenderer::BlurSurface blur;
+
+        void EnsureOutput(ID3D11Device* device, ID2D1DeviceContext* context) {
+            com_ptr<ID2D1Device> current;
+            context->GetDevice(current.put());
+            if (bitmap && current == domain) return;
+            D3D11_TEXTURE2D_DESC desc{};
+            texture->GetDesc(&desc);
+            desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
+            com_ptr<ID3D11Texture2D> result;
+            check_hresult(device->CreateTexture2D(&desc, nullptr, result.put()));
+            com_ptr<ID3D11RenderTargetView> target;
+            check_hresult(device->CreateRenderTargetView(result.get(), nullptr, target.put()));
+            auto surface = result.as<IDXGISurface>();
+            auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+                D2D1::PixelFormat(format, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+            com_ptr<ID2D1Bitmap1> image;
+            check_hresult(context->CreateBitmapFromDxgiSurface(surface.get(), &props, image.put()));
+            blur = {};
+            output = std::move(target);
+            bitmap = std::move(image);
+            domain = std::move(current);
+        }
+    } slots[6];
+    UINT next{};
+    ID3D11Device* device;
+    com_ptr<ID3D11DeviceContext1> immediate;
+    FrameRenderer renderer;
+
+    DeviceResources(ID3D11Device* source, ID3D11Device1* d) : device(source), renderer(d, shaders) {
+        d->GetImmediateContext1(immediate.put());
+    }
+
+    Snapshot& Acquire(UINT width, UINT height, DXGI_FORMAT format) {
+        // Zoom changes both dimensions every frame. Reuse capacity, not
+        // contents: copy, shader sampling and D2D all use the live rectangle.
+        for (auto& s : slots)
+            if (s.width >= width && s.height >= height && s.format == format) return s;
+        auto capacity = [](UINT extent) {
+            if (extent <= 8) return extent;
+            const UINT mask = extent <= 256 ? 15 : 255;
+            return (extent + mask) & ~mask;
+        };
+        width = capacity(width);
+        height = capacity(height);
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width; desc.Height = height;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = format;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        Snapshot s{};
+        s.width = width;
+        s.height = height;
+        s.format = format;
+        check_hresult(device->CreateTexture2D(&desc, nullptr, s.texture.put()));
+        check_hresult(device->CreateShaderResourceView(s.texture.get(), nullptr, s.view.put()));
+        auto& slot = slots[next++ % ARRAYSIZE(slots)];
+        slot = std::move(s);
+        return slot;
+    }
+
+    HRESULT PaintClipped(ID2D1DeviceContext* context, Snapshot& s, RECT r, RECT outer,
+                         FrameMaterial const& material) {
+        s.EnsureOutput(device, context);
+        // An unoccluded shape is not the current damage region. Only D2D
+        // knows the active clip stack; an RTV write can re-shade clean tiles.
+        RECT empty{outer.left, outer.top, outer.left, outer.top};
+        HRESULT hr = renderer.Draw(immediate.get(), s.output.get(), s.view.get(),
+            {s.width, s.height}, r, outer, empty,
+            (outline::shadowsEnabled ? outline::radius : outline::nativeRadius) * material.optics.dpiScale,
+            material, s.blur);
+        if (hr != S_OK) return hr;
+        D2D1_MATRIX_3X2_F saved{};
+        context->GetTransform(&saved);
+        auto units = context->GetUnitMode();
+        // DWM can leave COPY active. Preserve the backdrop under translucent glass.
+        const auto blend = context->GetPrimitiveBlend();
+        if (blend != D2D1_PRIMITIVE_BLEND_SOURCE_OVER)
+            context->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+        context->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+        context->SetTransform(D2D1::Matrix3x2F::Identity());
+        D2D1_RECT_F dest{float(r.left), float(r.top), float(r.right), float(r.bottom)};
+        D2D1_RECT_F source{0, 0, float(r.right - r.left), float(r.bottom - r.top)};
+        context->DrawBitmap(s.bitmap.get(), &dest, 1.f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source, nullptr);
+        context->SetTransform(saved);
+        context->SetUnitMode(units);
+        if (blend != D2D1_PRIMITIVE_BLEND_SOURCE_OVER)
+            context->SetPrimitiveBlend(blend);
+        // The next strip can reuse this texture immediately.
+        return context->Flush();
+    }
+
+    HRESULT Paint(const Surface& surface, const Regions& shape, FrameCommand command,
+                  ID2D1DeviceContext* context, const void* drawing) {
+        // Bound work by frame area, not window or desktop area. Each copy is
+        // confined to the current visible strip, never the client or its holes.
+        float dpiX, dpiY;
+        context->GetDpi(&dpiX, &dpiY);
+        auto material = FrameOptics(command, std::clamp(dpiY / 96.f, 1.f, 4.f));
+        material.rotation = shape.rotation;
+        RECT lens = shape.rotation.Inverse().Map(shape.outer);
+        if (material.reflection > 0) {
+            // Vista UpdateEnvironmentMapViewPort: halve the widths before
+            // subtracting, then truncate the signed offset toward zero.
+            RECT& view = material.reflectionViewport;
+            view = surface.Desktop(drawing, shape.rotation);
+            LONG center = lens.left + (lens.right - lens.left) / 2;
+            LONG mid = view.left + (view.right - view.left) / 2;
+            OffsetRect(&view, (center - mid) / 8, 0);
+        }
+        material.sideTop = shape.sideTop;
+        material.sideHeight = shape.sideHeight;
+        // Join separately submitted caption/rail geometry without pairing
+        // commands or reading outside the visible pieces. The caption's bottom
+        // is an internal join, not a second refracting edge.
+        if (command.caption)
+            lens.bottom += LONG(std::ceil(2 * material.optics.bezelWidth));
+        else
+            lens.top -= shape.localTop;
+        // Only the lens was adjusted. Damage, snapshots and D2D clips have
+        // remained in output texture coordinates throughout.
+        lens = shape.rotation.Map(lens);
+        bool drawn = false;
+        for (UINT i = 0; i < shape.count; ++i) {
+            RECT r{};
+            if (!IntersectRect(&r, &shape.pieces[i], &surface.bounds)) continue;
+            UINT w = r.right - r.left, h = r.bottom - r.top;
+            auto& s = Acquire(w, h, surface.format);
+            D3D11_BOX source{UINT(r.left), UINT(r.top), 0, UINT(r.right), UINT(r.bottom), 1};
+            immediate->CopySubresourceRegion(s.texture.get(), 0, 0, 0, 0,
+                                             surface.texture.get(), surface.index, &source);
+            HRESULT hr = PaintClipped(context, s, r, lens, material);
+            if (hr != S_OK) return hr;
+            drawn = true;
+        }
+        return drawn ? S_OK : S_FALSE;
+    }
+};
+
+SRWLOCK deviceLock = SRWLOCK_INIT;
+std::unique_ptr<DeviceResources> resources;
+
+DrawResult Render(void* drawing, const void* content, FrameCommand command) {
+    Reached(Stage::Drawing);
+    if (!Field<void*>(drawing, 0x20)) return {Step::DeviceTarget};
+    HRESULT hr = applyState(drawing, false);
+    if (FAILED(hr)) return {Step::ApplyState, hr};
+    Regions regions;
+    auto geometry = regions.Collect(drawing, command);
+    if (geometry.step != Step::Visible) return geometry;
+    Reached(Stage::Visible);
+    auto device = Field<BYTE*>(drawing, 0x28);
+    if (!device) return {Step::Device};
+    auto d2d = device + 0x10;
+    hr = flushList(d2d);
+    if (FAILED(hr)) return {Step::FlushList, hr};
+    beginDraw(d2d);
+    auto context = Field<ID2D1DeviceContext*>(d2d, 0xc8);
+    if (!context) return {Step::Context};
+    hr = context->Flush();
+    if (FAILED(hr)) return {Step::Flush, hr};
+    Surface surface;
+    if (!surface.Open(context)) return {Step::Surface};
+    Reached(Stage::Target);
+    if (!resources || resources->device != surface.device.get()) {
+        try {
+            auto device = surface.device.as<ID3D11Device1>();
+            resources = std::make_unique<DeviceResources>(surface.device.get(), device.get());
+        } catch (...) {
+            return {Step::DeviceSetup, winrt::to_hresult().value};
+        }
+    }
+    hr = resources->Paint(surface, regions, command, context, drawing);
+    if (hr == S_OK && regions.mappedCount)
+        RememberFrame(drawing, content, regions.mapped.data(), regions.mappedCount,
+                      command.caption, command.maximized);
+    return {hr == S_OK ? Step::Drawn : Step::Paint, hr};
+}
+
+HRESULT Legacy(void* data, void* drawingInterface, UINT pass, UINT type, const CommandSpan& span) {
+    auto command = Identify(data, type, span);
+    if (command.geometry && Field<void*>(drawingInterface, 0) == drawingTable && !highContrast() &&
+        TryAcquireSRWLockExclusive(&deviceLock)) {
+        struct Unlock { ~Unlock() { ReleaseSRWLockExclusive(&deviceLock); } } unlock;
+        // A different draw can suspend glass between Identify and taking the lock.
+        if (ready && !stopping) {
+            DrawResult result;
+            try {
+                result = Render(static_cast<BYTE*>(drawingInterface) - 0x10, data, command);
+            } catch (...) {
+                result = {Step::Paint, winrt::to_hresult().value};
+            }
+            auto& best = command.caption ? captionResult : borderResult;
+            if (FAILED(result.hr) && result.step >= Step::FlushList) {
+                // Stop tagging colors and bypassing native draw lists. Retrying
+                // shader/device setup on every repaint can stall all of DWM.
+                ready = false;
+                resources.reset();
+                best.store(result);
+                Reached(Stage::Suspended);
+                Wh_Log(L"Glass suspended after GPU failure: %08X", result.hr);
+            } else if (result.step > best.load(std::memory_order_relaxed).step) {
+                best.store(result);
+                SubmitThreadpoolWork(reporter);
+            }
+            if (result.step == Step::Drawn) {
+                Reached(command.caption ? Stage::CaptionDrawn : Stage::BorderDrawn);
+                return S_OK;
+            }
+        }
+    }
+    return legacy(data, drawingInterface, pass, type, span);
+}
+
+bool Install(HMODULE core, HMODULE ui) {
+    const WH_HOOK_SYMBOLS_OPTIONS options{sizeof(options), nullptr, TRUE, L""};
+    WindhawkUtils::SYMBOL_HOOK drawing[]{
+        {{L"?GetTopByReference@CMatrixStack@@QEBAPEBVCMILMatrix@@XZ"}, &matrixTop},
+        {{L"?GetCurrentVisual@CDrawingContext@@QEBAPEAVCVisual@@XZ"}, &currentVisual},
+        {{L"?Compute@COcclusionContext@@IEAAJPEBVCVisualTree@@AEBV?$span@$$CBV?$TMilRect_@MUD2D_RECT_F@@UD3D_RECT_F@@UD2D_POINTANDSIZE_F@@UNotNeeded@RectUniqueness@@@@$0?0@gsl@@MAEBV?$span@PEAVCOverlayContext@@$0?0@4@@Z"}, &computeOcclusion, ComputeOcclusion},
+        {{L"?DrawGeometry@COcclusionContext@@UEAAJPEAVCLegacyMilBrush@@PEAVCGeometry@@@Z"}, &occlusionGeometry, OcclusionGeometry},
+        {{L"?PostSubgraph@COcclusionContext@@QEAAJPEBVCVisualTree@@PEA_N@Z"}, &postSubgraph, PostSubgraph},
+        {{L"?CheckAndRecordOverlayCandidate@COverlayContext@@QEAAJPEAVCVisual@@AEBV?$TMilRect_@MUD2D_RECT_F@@UD3D_RECT_F@@UD2D_POINTANDSIZE_F@@UNotNeeded@RectUniqueness@@@@PEAVCCompositionSurfaceInfo@@PEAVISwapChainRealization@@111AEBVCCornerRects@@AEBVCMILMatrix@@W4DXGI_MODE_ROTATION@@I_N@Z"}, &recordOverlay, RecordOverlay},
+        {{L"??_7CGlobalDrawingContext@@6BIDrawingContext@@@"}, &drawingTable},
+        {{L"??_7CGlobalDrawingContext@@6BID2DContextOwner@@@"}, &ownerTable},
+        {{L"??_7CSolidColorLegacyMilBrush@@6B@"}, &solidTable},
+        {{L"?GetShapeData@CGeometry@@QEAAJPEBUD2D_SIZE_F@@PEAVCShapePtr@@@Z"}, &getShape},
+        {{L"??1CShapePtr@@QEAA@XZ"}, &releaseShape},
+        {{L"?GetTightBounds@CShapePtr@@QEBAJPEAV?$TMilRect_@MUD2D_RECT_F@@UD3D_RECT_F@@UD2D_POINTANDSIZE_F@@UNotNeeded@RectUniqueness@@@@PEBVCMILMatrix@@@Z"}, &tightBounds},
+        {{L"?GetUnOccludedWorldShape@CDrawingContext@@AEAAJAEBVCShape@@HPEAPEAV2@@Z"}, &unoccluded},
+        {{L"?GetCurrentZ@CDrawingContext@@UEBAHXZ"}, &currentZ},
+        {{L"?GetWorldTransform3x2@CDrawingContext@@UEBAXPEAUD2D_MATRIX_3X2_F@@@Z"}, &transform},
+        {{L"?GetCurrentTargetTreeBounds@CDrawingContext@@QEBA?BV?$TMilRect_@MUD2D_RECT_F@@UD3D_RECT_F@@UD2D_POINTANDSIZE_F@@UNotNeeded@RectUniqueness@@@@XZ"}, &targetTreeBounds},
+        {{L"?GetClipBoundsWorld@CDrawingContext@@QEBAXPEAV?$TMilRect_@MUD2D_RECT_F@@UD3D_RECT_F@@UD2D_POINTANDSIZE_F@@UNotNeeded@RectUniqueness@@@@_N@Z"}, &clipBounds},
+        {{L"?ApplyRenderStateInternal@CDrawingContext@@AEAAJ_N@Z"}, &applyState},
+        {{L"?FlushDrawList@CD2DContext@@QEAAJXZ"}, &flushList},
+        {{L"?EnsureBeginDraw@CD2DContext@@AEAAXXZ"}, &beginDraw},
+        {{L"?TryDrawCommandAsDrawList@CRenderData@@AEAAJPEAVCDrawingContext@@PEAVCDrawListCache@@PEAVCDrawListEntryBuilder@@IV?$span@$$CBE$0?0@gsl@@PEA_N@Z"}, &tryList, TryList},
+        {{L"?DrawCommandAsLegacy@CRenderData@@AEAAJPEAUIDrawingContext@@W4DrawPass@1@IV?$span@$$CBE$0?0@gsl@@@Z"}, &legacy, Legacy},
+    };
+    outline::imageBase = reinterpret_cast<const BYTE*>(ui);
+    WindhawkUtils::SYMBOL_HOOK uiHooks[]{
+        {{L"?IsMaximizedOrSnapped@CTopLevelWindow@@QEBA_NXZ"}, &outline::maximizedOrSnapped},
+        {{L"?IsSheetOfGlass@CTopLevelWindow@@AEBA_NXZ"}, &outline::sheetOfGlass},
+        {{L"?GetRadiusFromCornerStyle@CTopLevelWindow@@AEAAMXZ"}, &outline::cornerRadius, outline::CornerRadius},
+        {{L"?CreateBorderSurface@CCachedBorderBrush@CWindowBorder@@SAJMHAEBU_D3DCOLORVALUE@@W4BorderStyle@2@W4ShadowStyle@2@PEAPEAUICompositionSurface@Composition@UI@Windows@@@Z"}, &outline::createSurface, outline::CreateSurface},
+        {{L"?DrawImage@ID2D1DeviceContext@@QEAAXPEAUID2D1Effect@@PEBUD2D_POINT_2F@@PEBUD2D_RECT_F@@W4D2D1_INTERPOLATION_MODE@@W4D2D1_COMPOSITE_MODE@@@Z"}, &outline::drawImage, outline::DrawImage},
+        {{L"??_7CTopLevelWindow@@6B@"}, &title::windowTable},
+        {{L"?s_pDesktopManagerInstance@CDesktopManager@@0PEAV1@EA"}, &title::desktopManager},
+        {{L"?GetCaptionColor@CTopLevelWindow@@AEBAKXZ"}, &title::captionColor},
+        {{L"?EnsureGraphicsDeviceCreated@CGraphicsDeviceManager@@IEAAJXZ"}, &title::ensureGraphics},
+        {{L"?CreateTextLayout@CDWriteText@@AEAAJXZ"}, &title::createLayout},
+        {{L"?CreateTextBrush@CDWriteText@@IEAAJPEAPEAUICompositionBrush@Composition@UI@Windows@@@Z"}, &title::createBrush, title::CreateBrush},
+        {{L"?UpdateNCAreaPositionsAndSizes@CTopLevelWindow@@AEAAJXZ"}, &chrome::positionButtons, chrome::PositionButtons},
+        {{L"?SetSize@CVisual@@QEAAXHH@Z"}, &chrome::setSize},
+        {{L"?SetInsetFromParentRight@CVisual@@QEAAXH@Z"}, &chrome::setRightInset},
+        {{L"?AppendAtlas@CAtlasButton@@MEAAJAEAUAtlasedRects@@@Z"}, &chrome::appendButton, chrome::AppendButton},
+        {{L"?AppendAtlasRect@CAtlasedImage@@IEAAJAEAUAtlasedRects@@AEBV?$TMilRect_@MUD2D_RECT_F@@UD2D_POINTANDSIZE_F@@UNotNeeded@RectUniqueness@@@@1_N@Z"}, &chrome::appendRect},
+        {{L"?GetTheme@CDesktopManager@@SAPEAXW4ThemeClassName@1@@Z"}, &chrome::getTheme},
+        {{L"?Create@CBitmapSource@@SAJPEAUIWICBitmap@@PEBU_MARGINS@@PEAPEAV1@@Z"}, &chrome::createBitmap},
+        {{L"?Create@CBitmapSource@@SAJPEAUHINSTANCE__@@PEAXHPEAPEAV1@@Z"}, &chrome::createTheme, chrome::CreateTheme},
+        {{L"?IsWindowAnimationEnabled@CDesktopManager@@SA_NXZ"}, &activation::animationsEnabled},
+        {{L"?IsWindowVisibleAndUncloaked@CWindowData@@QEBA_NXZ"}, &activation::visible},
+        {{L"?WillEndAnimationCloaked@CWindowData@@QEBA_NXZ"}, &activation::willCloak},
+        {{L"?FindWindowDataByHwnd@CWindowList@@QEAAPEAVCWindowData@@PEAUHWND__@@@Z"}, &activation::findWindowData},
+        {{L"?SetDirtyFlags@CVisual@@UEAAXK@Z"}, &activation::setDirty},
+        {{L"?CheckForActiveAnimations@CDesktopManager@@AEAA_NXZ"}, &activation::checkAnimations, activation::CheckAnimations},
+        {{L"?FireTimeEvents@CDesktopManager@@AEAAJPEA_N@Z"}, &activation::fireTimeEvents, activation::FireTimeEvents},
+        {{L"?TreatAsActiveWindow@CTopLevelWindow@@AEBA_NXZ"}, &treatAsActive},
+        {{L"?UpdateNCAreaBackground@CTopLevelWindow@@AEAAJXZ"}, &updateBackground, UpdateBackground},
+        {{L"?IsHighContrastMode@CDesktopManager@@SA_NXZ"}, &highContrast},
+        {{L"?GetEffectiveSystemBackdropType@CTopLevelWindow@@AEBA?AW4SYSTEMBACKDROP_TYPE@@XZ"}, &effectiveBackdrop, EffectiveBackdrop},
+        {{L"?SetCaptionColor@CLegacyNonClientBackground@@QEAAJAEBU_D3DCOLORVALUE@@@Z"}, &setCaption, Caption},
+        {{L"?SetBorderColor@CLegacyNonClientBackground@@QEAAJAEBU_D3DCOLORVALUE@@@Z"}, &setBorder, Border},
+    };
+    return WindhawkUtils::HookSymbols(core, drawing, ARRAYSIZE(drawing), &options) &&
+           WindhawkUtils::HookSymbols(ui, uiHooks, ARRAYSIZE(uiHooks), &options);
+}
+}  // namespace
+
+BOOL Wh_ModInit() {
+    WCHAR path[MAX_PATH];
+    DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+    if (!length || length >= ARRAYSIZE(path)) return FALSE;
+    auto name = wcsrchr(path, L'\\');
+    if (!name) return FALSE;
+    DWORD session{};
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return FALSE;
+    swprintf_s(progress::key, L"shaderProgress.%lu", session);
+    progress::explorer = !_wcsicmp(name + 1, L"explorer.exe");
+    if (progress::explorer) return TRUE;
+    if (_wcsicmp(name + 1, L"dwm.exe")) return FALSE;
+
+    auto core = GetModuleHandleW(L"dwmcore.dll"), ui = GetModuleHandleW(L"udwm.dll");
+    if (!MatchesImage(core, kCorePdb) || !MatchesImage(ui, kUiPdb)) {
+        Wh_Log(L"Unsupported compositor revision; keeping native frames");
+        progress::Publish(progress::Phase::Unsupported);
+        return FALSE;
+    }
+    if (RecentRestarts()) {
+        Wh_Log(L"DWM restart guard: keeping native frames");
+        progress::Publish(progress::Phase::Suspended);
+        return FALSE;
+    }
+    progress::Publish(progress::Phase::Starting);
+    LoadSettings();
+    compiler = CreateThreadpoolWork(Prepare, nullptr, nullptr);
+    reporter = CreateThreadpoolWork(Report, nullptr, nullptr);
+    chrome::painter = CreateThreadpoolWork(chrome::PaintButtons, nullptr, nullptr);
+    if (!compiler || !reporter || !chrome::painter || !Install(core, ui)) {
+        if (compiler) CloseThreadpoolWork(compiler);
+        if (reporter) CloseThreadpoolWork(reporter);
+        if (chrome::painter) CloseThreadpoolWork(chrome::painter);
+        progress::Publish(progress::Phase::InitFailed);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+void Wh_ModAfterInit() {
+    if (progress::explorer) progress::Start();
+    else SubmitThreadpoolWork(compiler);
+}
+
+void Wh_ModSettingsChanged() {
+    if (!progress::explorer) LoadSettings();
+}
+
+void Wh_ModBeforeUninit() {
+    if (progress::explorer) {
+        progress::Stop();
+        return;
+    }
+    stopping = true;
+    WaitForThreadpoolWorkCallbacks(compiler, TRUE);
+    CloseThreadpoolWork(compiler);
+    Wh_DeleteValue(progress::key);
+    chrome::Shutdown();
+    if (chrome::applied || title::requested.load().enabled || outline::status != outline::Status::Waiting)
+        chrome::Refresh(true);
+    AcquireSRWLockExclusive(&deviceLock);
+    resources.reset();
+    shaders = {};
+    ReleaseSRWLockExclusive(&deviceLock);
+}
+
+void Wh_ModUninit() {
+    if (progress::explorer) return;
+    // Hooks can still be running during Wh_ModBeforeUninit.
+    chrome::buttons = nullptr;
+    WaitForThreadpoolWorkCallbacks(reporter, FALSE);
+    CloseThreadpoolWork(reporter);
+}
